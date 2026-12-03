@@ -36,3 +36,14 @@ docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --build build_x86_64
 ## License
 
 GPL-2.0-or-later (it links OBS). © 2026 TangiSoft.
+
+## Signing (Windows)
+
+The DLL and the installer are signed in CI with Azure Trusted (Artifact) Signing, the same
+account as TangiSoft's LeyMaps tray app: account `leymaps-signing` (Central US), profile
+`leymaps-public`, publisher `Harlan Milton` (individual validation), app registration
+`leymaps-signing-ci`. Repo variables hold the ids; the secret `AZURE_CLIENT_SECRET` is this
+repo's own client secret on that app registration (made 2026-12-03, **expires about 2027-12-03**:
+make a new one in Entra and update the secret before then, or Windows builds fail).
+`SIGNING_ENABLED=true` turns it on; CI then checks every signature (valid, timestamped, the
+right publisher).
