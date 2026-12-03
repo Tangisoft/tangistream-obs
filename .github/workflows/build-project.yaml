@@ -290,8 +290,75 @@ jobs:
           config: ${{ needs.check-event.outputs.config }}
           package: ${{ fromJSON(needs.check-event.outputs.package) }}
 
+      - name: Unpack for the installer 📂
+        run: |
+          # Unpack for the installer 📂
+          $zip = Get-ChildItem release -Filter '*-windows-x64.zip' | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath release/staging -Force
+
+      - name: Sign the plugin 🔏
+        # Azure Trusted (Artifact) Signing with TangiSoft's identity, the same setup as the LeyMaps
+        # tray app. Off until the repo variable SIGNING_ENABLED is 'true'.
+        if: vars.SIGNING_ENABLED == 'true'
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGN_PROFILE }}
+          files-folder: ${{ github.workspace }}\release\staging
+          files-folder-filter: dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-digest: SHA256
+
+      - name: Build the installer 📦
+        run: |
+          # Build the installer 📦 (Inno Setup 6 is on the runner image; installed if not)
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.setup.outputs.pluginVersion }}" "/DSourceDir=${{ github.workspace }}\release\staging\tangistream-obs" "/O${{ github.workspace }}\release\installer" build-aux\windows\installer.iss
+          if ($LASTEXITCODE) { throw "ISCC failed ($LASTEXITCODE)" }
+
+      - name: Sign the installer 🔏
+        if: vars.SIGNING_ENABLED == 'true'
+        uses: Azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.SIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.SIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.SIGN_PROFILE }}
+          files-folder: ${{ github.workspace }}\release\installer
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-digest: SHA256
+
+      - name: Check the signatures 🔎
+        if: vars.SIGNING_ENABLED == 'true'
+        run: |
+          # Check the signatures 🔎: valid, TangiSoft's, timestamped (the certificates last 3 days)
+          foreach ($f in @(Get-ChildItem release/staging -Recurse -Filter *.dll) + @(Get-ChildItem release/installer -Filter *.exe)) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($f.Name) signature is $($sig.Status): $($sig.StatusMessage)" }
+            if ($sig.SignerCertificate.Subject -notlike "*$env:SIGN_PUBLISHER*") { throw "$($f.Name) is signed by $($sig.SignerCertificate.Subject), expected $env:SIGN_PUBLISHER" }
+            if (-not $sig.TimeStamperCertificate) { throw "$($f.Name) has no timestamp" }
+            Write-Host "$($f.Name) signed by $($sig.SignerCertificate.Subject)"
+          }
+        env:
+          SIGN_PUBLISHER: ${{ vars.SIGN_PUBLISHER }}
+
       - name: Upload Artifacts 📡
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64-${{ needs.check-event.outputs.commitHash }}
           path: ${{ github.workspace }}/release/${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64*.*
+
+      - name: Upload the installer 📡
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.setup.outputs.pluginName }}-${{ steps.setup.outputs.pluginVersion }}-windows-x64-installer-${{ needs.check-event.outputs.commitHash }}
+          path: ${{ github.workspace }}/release/installer/*.exe
