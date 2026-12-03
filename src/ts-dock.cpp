@@ -360,7 +360,7 @@ struct Job {
 static QList<Job> destJobs(const QJsonObject &outputs)
 {
 	QList<Job> jobs;
-	for (const QJsonValue &v : outputs["jobs"].toArray()) {
+	for (const QJsonValue v : outputs["jobs"].toArray()) {
 		QJsonObject j = v.toObject();
 		if (!j["dest"].toBool())
 			continue;

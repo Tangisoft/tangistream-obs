@@ -36,7 +36,7 @@ static bool encoderUsable(const QString &id)
 static QString pickEncoder(const QJsonObject &profile)
 {
 	QStringList order;
-	for (const QJsonValue &v : profile["encoder"].toObject()["preferred"].toArray())
+	for (const QJsonValue v : profile["encoder"].toObject()["preferred"].toArray())
 		order << v.toString();
 	for (const char *id : FALLBACK_ENCODERS)
 		order << QString::fromUtf8(id);
