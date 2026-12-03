@@ -11,7 +11,6 @@
 #include <QJsonArray>
 #include <QLabel>
 #include <QMessageBox>
-#include <QNetworkReply>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QStackedWidget>
@@ -643,46 +642,49 @@ void TangiStreamDock::runSetup()
 	auto *words = reinterpret_cast<quint32 *>(data->data());
 	QRandomGenerator::global()->fillRange(words, data->size() / 4);
 	auto timer = std::make_shared<QElapsedTimer>();
-	auto sent = std::make_shared<qint64>(0);
 	auto stoppedAt = std::make_shared<qint64>(0);
+	auto call = std::make_shared<std::shared_ptr<TsCall>>();
 	timer->start();
-	QNetworkReply *r = api.upload(
-		"/api/v1/obs/speedtest", *data, [sent](qint64 s) { *sent = s; },
-		[this, timer, sent, stoppedAt](int status, const QJsonObject &body, const QString &err) {
-			qint64 ms = *stoppedAt ? *stoppedAt : timer->elapsed();
-			// done: the server counted it (a fast link can finish before Qt reports any
-			// progress); stopped at 6 s: what had gone out by then
-			qint64 bytes = status == 200 ? body["bytes"].toInteger() : *sent;
-			if ((status != 200 && !*stoppedAt) || bytes <= 0) {
-				setupNote->setText("Upload test failed: " +
-						   (err.isEmpty() ? QString("nothing went out") : err));
-				return;
-			}
-			double mbps = ms > 0 ? bytes * 8.0 / ms / 1000.0 : 0;
-			int maxKbps = profile["encoder"].toObject()["bitrateKbps"].toInt(12000);
-			int tracks = profile["audio"].toObject()["tracks"].toArray().size();
-			int audio = tracks * profile["audio"].toObject()["bitrateKbps"].toInt(160);
-			// leave room: a connection that's full drops frames
-			int kbps = qBound(2500, int(mbps * 1000 * 0.6) - audio, maxKbps);
-			TsSetupResult res = tsApplySetup(profile, kbps);
-			if (res.ok) {
-				cfg.bitrateKbps = kbps;
-				cfg.uploadMbps = mbps;
-				tsSaveConfig(cfg);
-			}
-			QString note = res.message;
-			if (res.ok)
-				note += QString(" Your upload: %1 Mbps.").arg(mbps, 0, 'f', 1);
-			if (res.ok && mbps < 8)
-				note += " That's tight for high quality; a wired connection helps.";
-			setupNote->setText(note);
-			render();
-		});
+	*call = api.upload("/api/v1/obs/speedtest", *data,
+			   [this, timer, stoppedAt, call](int status, const QJsonObject &body, const QString &err) {
+				   qint64 ms = *stoppedAt ? *stoppedAt : timer->elapsed();
+				   // done: the server counted it; stopped at 6 s: what had gone out by then
+				   qint64 bytes = status == 200 ? body["bytes"].toInteger() : (*call)->sent.load();
+				   if ((status != 200 && !*stoppedAt) || bytes <= 0) {
+					   setupNote->setText("Upload test failed: " +
+							      (err.isEmpty() ? QString("nothing went out") : err));
+					   return;
+				   }
+				   finishSetup(bytes * 8.0 / qMax<qint64>(ms, 1) / 1000.0);
+			   });
 	// stop after 6 s: enough to read a home connection without a long wait
-	QTimer::singleShot(6000, r, [r, timer, stoppedAt]() {
-		if (r->isRunning()) {
+	QTimer::singleShot(6000, this, [timer, stoppedAt, call]() {
+		if (!*stoppedAt) {
 			*stoppedAt = timer->elapsed();
-			r->abort();
+			(*call)->abort();
 		}
 	});
+}
+
+/** The bitrate the connection allows, then the OBS settings */
+void TangiStreamDock::finishSetup(double mbps)
+{
+	int maxKbps = profile["encoder"].toObject()["bitrateKbps"].toInt(12000);
+	int tracks = profile["audio"].toObject()["tracks"].toArray().size();
+	int audio = tracks * profile["audio"].toObject()["bitrateKbps"].toInt(160);
+	// leave room: a connection that's full drops frames
+	int kbps = qBound(2500, int(mbps * 1000 * 0.6) - audio, maxKbps);
+	TsSetupResult res = tsApplySetup(profile, kbps);
+	if (res.ok) {
+		cfg.bitrateKbps = kbps;
+		cfg.uploadMbps = mbps;
+		tsSaveConfig(cfg);
+	}
+	QString note = res.message;
+	if (res.ok)
+		note += QString(" Your upload: %1 Mbps.").arg(mbps, 0, 'f', 1);
+	if (res.ok && mbps < 8)
+		note += " That's tight for high quality; a wired connection helps.";
+	setupNote->setText(note);
+	render();
 }

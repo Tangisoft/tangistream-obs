@@ -36,6 +36,7 @@ private:
 	void refresh();
 	void loadProfile();
 	void runSetup();
+	void finishSetup(double mbps);
 	void sample();
 	void render();
 	void pressBig();

@@ -2,5 +2,5 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -qq && apt-get install -y -qq software-properties-common >/dev/null \
  && add-apt-repository -y ppa:obsproject/obs-studio >/dev/null \
- && apt-get update -qq && apt-get install -y -qq build-essential cmake ninja-build git libgles2-mesa-dev libsimde-dev obs-studio qt6-base-dev qt6-base-private-dev libqt6svg6-dev >/dev/null \
+ && apt-get update -qq && apt-get install -y -qq build-essential cmake ninja-build git libgles2-mesa-dev libsimde-dev obs-studio qt6-base-dev qt6-base-private-dev libqt6svg6-dev libcurl4-openssl-dev >/dev/null \
  && rm -rf /var/lib/apt/lists/*
