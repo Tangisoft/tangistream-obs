@@ -1,0 +1,3 @@
+FROM ts-obs-build
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -qq && apt-get install -y -qq xvfb x11-apps imagemagick xdotool mesa-utils libgl1-mesa-dri >/dev/null && rm -rf /var/lib/apt/lists/*

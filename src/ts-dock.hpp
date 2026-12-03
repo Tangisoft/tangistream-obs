@@ -1,0 +1,90 @@
+#pragma once
+// The TangiStream dock: sign in with a code, then one health light, set up OBS
+// (speed test + settings), where to go live, and one Go live / End stream
+// button. Same words as the TangiStream panel's simple home.
+#include <functional>
+
+#include <obs-frontend-api.h>
+
+#include <QJsonObject>
+#include <QStringList>
+#include <QWidget>
+
+#include "ts-api.hpp"
+#include "ts-config.hpp"
+
+class QLabel;
+class QPushButton;
+class QStackedWidget;
+class QTimer;
+class QVBoxLayout;
+
+class TangiStreamDock : public QWidget {
+	Q_OBJECT
+
+public:
+	explicit TangiStreamDock(QWidget *parent = nullptr);
+	~TangiStreamDock() override;
+
+private:
+	// sign-in page
+	void startSignIn();
+	void pollSignIn();
+	void signedIn(const QString &token);
+	void signOut();
+	// main page
+	void refresh();
+	void loadProfile();
+	void runSetup();
+	void sample();
+	void render();
+	void pressBig();
+	void toggle(const QString &id, bool on);
+	void setOnAir(const QStringList &ids, bool on, std::function<void()> then);
+	static void onFrontendEvent(enum obs_frontend_event event, void *data);
+
+	TsConfig cfg;
+	TsApi api;
+
+	QStackedWidget *pages;
+	// sign-in
+	QLabel *signText;
+	QLabel *codeLabel;
+	QPushButton *signButton;
+	QPushButton *openButton;
+	QString deviceCode;
+	QString verifyUrl;
+	int pollSeconds = 5;
+	QTimer *signTimer;
+	// main
+	QLabel *light;
+	QLabel *title;
+	QLabel *detail;
+	QPushButton *actionButton;
+	QVBoxLayout *destBox;
+	QPushButton *bigButton;
+	QPushButton *setupButton;
+	QLabel *setupNote;
+	QLabel *account;
+	QTimer *pollTimer;
+	QTimer *sampleTimer;
+
+	QJsonObject outputs;
+	QString destKey;
+	QJsonObject profile;
+	bool serverReachable = true;
+	bool busy = false;
+	// what OBS itself is sending (from its stream output)
+	bool streaming = false;
+	double sendKbps = 0;
+	double droppedPct = 0;
+	qint64 lastBytes = 0;
+	int lastDropped = 0;
+	int lastTotal = 0;
+	qint64 lastSampleMs = 0;
+	qint64 streamStartedMs = 0;
+	/** why OBS's last stream stopped (failed to connect, disconnected), until the next start */
+	QString obsError;
+	/** TangiStream saw this OBS stream at least once */
+	bool reached = false;
+};

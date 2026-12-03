@@ -1,0 +1,38 @@
+# TangiStream for OBS
+
+The free OBS plugin for [TangiStream](https://tangistream.com), a TangiSoft product: stream once
+from OBS, go live on Twitch, YouTube, Kick, TikTok and more, each with its own audio mix and a
+real vertical layout.
+
+A **TangiStream** dock in OBS:
+
+1. **Sign in** with a code: no stream keys to copy.
+2. **Set up OBS** in one click: it tests your upload, then sets the TangiStream server (SRT),
+   the best encoder your machine has (NVENC, AMD, Quick Sync, Apple, else x264), CBR at a bitrate
+   your connection can carry, 2 s keyframes and every audio track. It works on its own
+   **TangiStream** profile (a copy of yours), so your own profile stays as it was.
+3. **One light** says what matters in plain words: ready, live on Twitch and Kick, your upload is
+   dropping frames, OBS couldn't reach TangiStream, a platform is having trouble.
+4. **Where to go live** + **one button**: Go live (picks the places, then starts OBS), End stream.
+
+## Build
+
+Uses the [OBS plugin template](https://github.com/obsproject/obs-plugintemplate) (OBS 31, Qt 6,
+C++17). GitHub Actions builds Windows, macOS and Linux on every push.
+
+Linux, locally in a container (Ubuntu 24.04 + the OBS PPA):
+
+```sh
+docker build -t ts-obs-build -f tools/Dockerfile.build tools
+docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --preset ubuntu-ci-x86_64 -DENABLE_CCACHE=OFF
+docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --build build_x86_64
+```
+
+`tools/obs-e2e.mjs` runs real OBS headless with the plugin against a throwaway TangiStream
+(never the live one) and screenshots the dock: signed out, signed in, set up, Go live.
+
+`TANGISTREAM_SERVER=http://localhost:8177` points the plugin at a test server.
+
+## License
+
+GPL-2.0-or-later (it links OBS). © 2026 TangiSoft.
