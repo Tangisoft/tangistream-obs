@@ -314,6 +314,14 @@ jobs:
           file-digest: SHA256
           timestamp-digest: SHA256
 
+      - name: Zip the signed plugin 🗜️
+        # the zip was made before signing: make it again from the signed files
+        if: vars.SIGNING_ENABLED == 'true'
+        run: |
+          # Zip the signed plugin 🗜️
+          $zip = Get-ChildItem release -Filter '*-windows-x64.zip' | Select-Object -First 1
+          Compress-Archive -Path release/staging/* -DestinationPath $zip.FullName -Force
+
       - name: Build the installer 📦
         run: |
           # Build the installer 📦 (Inno Setup 6 is on the runner image; installed if not)
