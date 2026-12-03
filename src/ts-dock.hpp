@@ -40,7 +40,6 @@ private:
 	void sample();
 	void render();
 	void pressBig();
-	void toggle(const QString &id, bool on);
 	void setOnAir(const QStringList &ids, bool on, std::function<void()> then);
 	static void onFrontendEvent(enum obs_frontend_event event, void *data);
 
@@ -62,7 +61,6 @@ private:
 	QLabel *title;
 	QLabel *detail;
 	QPushButton *actionButton;
-	QVBoxLayout *destBox;
 	QPushButton *bigButton;
 	QPushButton *setupButton;
 	QLabel *setupNote;
@@ -71,7 +69,6 @@ private:
 	QTimer *sampleTimer;
 
 	QJsonObject outputs;
-	QString destKey;
 	QJsonObject profile;
 	bool serverReachable = true;
 	bool busy = false;

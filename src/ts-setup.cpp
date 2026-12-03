@@ -35,9 +35,12 @@ static bool encoderUsable(const QString &id)
 
 static QString pickEncoder(const QJsonObject &profile)
 {
+	// every hardware encoder before the CPU one, whichever list names it: the server's list
+	// ended in obs_x264 and its NVENC id was the retired jim_nvenc, so x264 won on NVIDIA cards
 	QStringList order;
 	for (const QJsonValue v : profile["encoder"].toObject()["preferred"].toArray())
-		order << v.toString();
+		if (v.toString() != "obs_x264")
+			order << v.toString();
 	for (const char *id : FALLBACK_ENCODERS)
 		order << QString::fromUtf8(id);
 	for (const QString &id : order)

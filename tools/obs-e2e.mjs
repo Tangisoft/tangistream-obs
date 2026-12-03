@@ -58,10 +58,10 @@ try {
     // press "Set up OBS" (where the light's button sits), let the speed test and the profile switch run
     `xdotool mousemove 1109 166 click 1; sleep 14; xwd -root -silent | convert xwd:- /out/set-up.png;
      cp -r /root/.config/obs-studio/basic/profiles /out/profiles;
-     xdotool mousemove 1109 273 click 1; sleep 6; xwd -root -silent | convert xwd:- /out/go-live.png;`);
-  // Go live armed every picked place on the server before starting OBS
-  const outs = await fetch(p.url + '/api/v1/outputs', { headers: { Authorization: `Bearer ${tok.access_token}` } }).then((r) => r.json());
-  console.log('on air after Go live:', outs.jobs.filter((j) => j.dest).map((j) => `${j.id}=${j.onAir}`).join(' '));
+     xdotool mousemove 1109 180 click 1; sleep 6; xwd -root -silent | convert xwd:- /out/go-live.png;`);
+  // Go live: OBS starts sending (SRT to the dead test host) and the panel opens in the browser
+  const log = fs.readFileSync(path.join(out, 'signed-in-obs.log'), 'utf8');
+  console.log('OBS started SRT:', /mpegts muxer \/ libsrt/.test(log), '| panel opened:', log.includes(`launch '${p.url}/'`));
   // what the plugin wrote: the TangiStream profile next to the untouched original
   for (const f of execFileSync('sudo', ['find', path.join(out, 'profiles'), '-type', 'f']).toString().trim().split('\n')) console.log(f.slice(out.length));
   console.log('shots in', out);

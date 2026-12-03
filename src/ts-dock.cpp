@@ -3,7 +3,6 @@
 #include <obs-module.h>
 #include <plugin-support.h>
 
-#include <QCheckBox>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QElapsedTimer>
@@ -110,11 +109,7 @@ TangiStreamDock::TangiStreamDock(QWidget *parent) : QWidget(parent), cfg(tsLoadC
 	ml->addWidget(detail);
 	ml->addWidget(actionButton);
 
-	auto *where = new QLabel("<b>Where to go live</b>");
 	ml->addSpacing(6);
-	ml->addWidget(where);
-	destBox = new QVBoxLayout;
-	ml->addLayout(destBox);
 	bigButton = new QPushButton;
 	bigButton->setMinimumHeight(44);
 	ml->addWidget(bigButton);
@@ -425,7 +420,7 @@ void TangiStreamDock::render()
 			t = "Ready: you go live on " + joinNames(on) + " when OBS starts streaming";
 		} else {
 			t = "Ready";
-			d = "Pick where to go live and press Go live.";
+			d = "Press Go live: OBS starts streaming and TangiStream opens so you can pick where it goes.";
 		}
 	} else if (!obsSeen) {
 		color = nowMs() - streamStartedMs > 8000 ? "#ef5a5a" : "#f2b544";
@@ -451,7 +446,8 @@ void TangiStreamDock::render()
 	} else {
 		color = "#3ecf8e";
 		t = "OBS is connected";
-		d = "Pick where to go live and press Go live. Nobody sees anything until then.";
+		d = "Pick where it goes in TangiStream. Nobody sees anything until you do.";
+		action = "Open TangiStream";
 	}
 	light->setStyleSheet(QString("background: %1; border-radius: 7px;").arg(color));
 	title->setText(t);
@@ -466,76 +462,19 @@ void TangiStreamDock::render()
 		connect(actionButton, &QPushButton::clicked, this,
 			[this]() { QDesktopServices::openUrl(QUrl(cfg.server + "/")); });
 
-	// the places: before a stream a tick picks; during one it goes on or off right away
-	bool session = !on.isEmpty();
-	if (!cfg.pickedSet) {
-		cfg.picked.clear();
-		for (const Job &j : jobs)
-			if (j.hasKey)
-				cfg.picked << j.id;
-	}
-	// rebuilt only when something changed (render runs every 2 s while streaming)
-	struct Row {
-		QString id, text;
-		bool enabled, checked;
-	};
-	QList<Row> rows;
-	QString key;
-	for (const Job &j : jobs) {
-		QString word;
-		if (!j.hasKey)
-			word = "set up in TangiStream";
-		else if (j.onAir)
-			word = !obsSeen             ? "ready"
-			       : j.state == "live"  ? "LIVE"
-			       : j.state == "error" ? "problem"
-						    : "connecting…";
-		Row row{j.id, destName(j.id) + (word.isEmpty() ? "" : "  ·  " + word), j.hasKey && !busy,
-			session ? j.onAir : cfg.picked.contains(j.id)};
-		key += QString("%1|%2|%3|%4;").arg(row.id, row.text).arg(row.enabled).arg(row.checked);
-		rows << row;
-	}
-	if (key != destKey) {
-		destKey = key;
-		while (QLayoutItem *item = destBox->takeAt(0)) {
-			// later: this may run inside one of these boxes' own click; hidden now so
-			// the old row never shows under the new one
-			if (QWidget *w = item->widget()) {
-				w->hide();
-				w->deleteLater();
-			}
-			delete item;
-		}
-		for (const Row &row : rows) {
-			auto *box = new QCheckBox(row.text);
-			box->setEnabled(row.enabled);
-			box->setChecked(row.checked);
-			QString id = row.id;
-			connect(box, &QCheckBox::clicked, this, [this, id](bool checked) { toggle(id, checked); });
-			destBox->addWidget(box);
-		}
-	}
-
-	QStringList picked;
-	for (const Job &j : jobs)
-		if (j.hasKey && cfg.picked.contains(j.id))
-			picked << j.id;
-	if (session || streaming) {
-		bigButton->setText(!session ? "Stop OBS stream" : streaming ? "End stream" : "Cancel");
+	// Go live starts OBS and opens TangiStream, where the streamer picks where it goes
+	if (streaming || !on.isEmpty()) {
+		bigButton->setText(streaming ? "End stream" : "Cancel");
 		bigButton->setStyleSheet(
 			"QPushButton { background: #ef5a5a; color: white; font-weight: 700; font-size: 15px; }"
 			"QPushButton:disabled { background: #3a3f4b; color: #8d95a8; }");
 		bigButton->setEnabled(!busy);
 	} else {
-		bigButton->setText(picked.isEmpty()
-					   ? "Pick where to go live"
-					   : "Go live on " + (picked.size() == 1
-								      ? destName(picked[0])
-								      : QString("%1 places").arg(picked.size())));
+		bigButton->setText("Go live");
 		bigButton->setStyleSheet(
 			"QPushButton { background: #f2b544; color: #1a1405; font-weight: 700; font-size: 15px; }"
 			"QPushButton:disabled { background: #3a3f4b; color: #8d95a8; }");
-		bigButton->setEnabled(!busy && setUp && !picked.isEmpty());
+		bigButton->setEnabled(!busy && setUp);
 	}
 
 	// the light already offers the first set up; after that it's a re-test
@@ -549,29 +488,6 @@ void TangiStreamDock::render()
 		QString("Signed in%1 · <a href=\"%2/\">Open TangiStream</a> · <a href=\"signout\">Sign out</a>")
 			.arg(cfg.username.isEmpty() ? "" : " as " + cfg.username.toHtmlEscaped())
 			.arg(cfg.server));
-}
-
-void TangiStreamDock::toggle(const QString &id, bool on)
-{
-	const QList<Job> jobs = destJobs(outputs);
-	bool session = std::any_of(jobs.begin(), jobs.end(), [](const Job &j) { return j.onAir; });
-	if (session) {
-		auto q = on ? QString("Go live on %1 now?").arg(destName(id))
-			    : QString("Stop going out to %1?").arg(destName(id));
-		if (QMessageBox::question(this, "TangiStream", q) != QMessageBox::Yes) {
-			render();
-			return;
-		}
-		setOnAir({id}, on, [this]() { refresh(); });
-		return;
-	}
-	cfg.pickedSet = true;
-	if (on && !cfg.picked.contains(id))
-		cfg.picked << id;
-	if (!on)
-		cfg.picked.removeAll(id);
-	tsSaveConfig(cfg);
-	render();
 }
 
 /** One place after another (the panel does the same), then `then` */
@@ -611,16 +527,11 @@ void TangiStreamDock::pressBig()
 		});
 		return;
 	}
-	QStringList picked;
-	for (const Job &j : jobs)
-		if (j.hasKey && cfg.picked.contains(j.id))
-			picked << j.id;
-	// the places first, so they go out the moment OBS connects; then OBS
-	setOnAir(picked, true, [this]() {
-		if (!obs_frontend_streaming_active())
-			obs_frontend_streaming_start();
-		refresh();
-	});
+	// OBS starts sending; the panel opens so the streamer picks where it goes (and sees it)
+	if (!obs_frontend_streaming_active())
+		obs_frontend_streaming_start();
+	QDesktopServices::openUrl(QUrl(cfg.server + "/"));
+	refresh();
 }
 
 // ---------- set up: speed test, then OBS settings ----------

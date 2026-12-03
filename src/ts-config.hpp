@@ -9,8 +9,6 @@ struct TsConfig {
 	QString server = "https://app.tangistream.com";
 	QString token;
 	QString username;
-	QStringList picked;
-	bool pickedSet = false;
 	int bitrateKbps = 0;
 	double uploadMbps = 0;
 	/** shown once on first run, after that where the streamer put it */

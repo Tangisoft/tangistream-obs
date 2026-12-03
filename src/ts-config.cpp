@@ -34,14 +34,6 @@ TsConfig tsLoadConfig()
 		c.server = QString::fromUtf8(server);
 	c.token = QString::fromUtf8(obs_data_get_string(d, "token"));
 	c.username = QString::fromUtf8(obs_data_get_string(d, "username"));
-	c.pickedSet = obs_data_has_user_value(d, "picked");
-	obs_data_array_t *a = obs_data_get_array(d, "picked");
-	for (size_t i = 0; a && i < obs_data_array_count(a); i++) {
-		obs_data_t *item = obs_data_array_item(a, i);
-		c.picked << QString::fromUtf8(obs_data_get_string(item, "id"));
-		obs_data_release(item);
-	}
-	obs_data_array_release(a);
 	c.bitrateKbps = (int)obs_data_get_int(d, "bitrateKbps");
 	c.uploadMbps = obs_data_get_double(d, "uploadMbps");
 	c.dockShown = obs_data_get_bool(d, "dockShown");
@@ -57,17 +49,6 @@ void tsSaveConfig(const TsConfig &c)
 	obs_data_set_string(d, "server", c.server.toUtf8().constData());
 	obs_data_set_string(d, "token", c.token.toUtf8().constData());
 	obs_data_set_string(d, "username", c.username.toUtf8().constData());
-	if (c.pickedSet) {
-		obs_data_array_t *a = obs_data_array_create();
-		for (const QString &id : c.picked) {
-			obs_data_t *item = obs_data_create();
-			obs_data_set_string(item, "id", id.toUtf8().constData());
-			obs_data_array_push_back(a, item);
-			obs_data_release(item);
-		}
-		obs_data_set_array(d, "picked", a);
-		obs_data_array_release(a);
-	}
 	obs_data_set_int(d, "bitrateKbps", c.bitrateKbps);
 	obs_data_set_double(d, "uploadMbps", c.uploadMbps);
 	obs_data_set_bool(d, "dockShown", shown);
