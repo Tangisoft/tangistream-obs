@@ -31,7 +31,7 @@ size_t onRead(char *buffer, size_t size, size_t n, void *user)
 {
 	auto *t = static_cast<Transfer *>(user);
 	size_t left = (size_t)(t->body.size() - t->readPos);
-	size_t len = std::min(size * n, left);
+	size_t len = (std::min)(size * n, left); // parenthesised: windows.h defines a min() macro
 	memcpy(buffer, t->body.constData() + t->readPos, len);
 	t->readPos += (qint64)len;
 	return len;
