@@ -5,11 +5,13 @@
 #include <plugin-support.h>
 #include <util/config-file.h>
 
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QStringList>
 
 #include <memory>
+#include <vector>
 
 const char *TS_PROFILE = "TangiStream";
 static const char *PROFILE = TS_PROFILE;
@@ -70,6 +72,45 @@ static QString currentProfile()
 	QString s = QString::fromUtf8(p ? p : "");
 	bfree(p);
 	return s;
+}
+
+/** A profile's basic.ini, found by the name OBS keeps in it (its folder name can differ) */
+static QString profileIni(const QString &name)
+{
+	char *cur = obs_frontend_get_current_profile_path();
+	QDir profiles(QString::fromUtf8(cur ? cur : ""));
+	bfree(cur);
+	profiles.cdUp();
+	for (const QString &d : profiles.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+		QString ini = profiles.filePath(d + "/basic.ini");
+		config_t *c = nullptr;
+		if (config_open(&c, ini.toUtf8().constData(), CONFIG_OPEN_EXISTING) != CONFIG_SUCCESS)
+			continue;
+		bool match = name == QString::fromUtf8(config_get_string(c, "General", "Name"));
+		config_close(c);
+		if (match)
+			return ini;
+	}
+	return {};
+}
+
+/** Holds a file's bytes and writes them back when the last copy of the result goes */
+static std::shared_ptr<void> keepBytes(const QString &path)
+{
+	QFile f(path);
+	if (path.isEmpty() || !f.open(QIODevice::ReadOnly))
+		return nullptr;
+	QByteArray bytes = f.readAll();
+	return std::shared_ptr<void>(nullptr, [path, bytes](void *) {
+		QFile out(path);
+		if (out.open(QIODevice::ReadOnly) && out.readAll() == bytes)
+			return;
+		out.close();
+		if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) && out.write(bytes) == bytes.size())
+			obs_log(LOG_INFO, "put back %s as it was", path.toUtf8().constData());
+		else
+			obs_log(LOG_WARNING, "couldn't put back %s", path.toUtf8().constData());
+	});
 }
 
 bool tsProfileExists(const QString &name)
@@ -150,32 +191,12 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 	// a copy of their profile, so their own settings stay as they were. Nothing below
 	// writes a setting until OBS is on ours: the check after the switch guards that.
 	QString before = currentProfile();
-	// OBS saves the profile it switches away from, filling in every default it holds in
-	// memory: their settings keep their values, but the file grows. Put their basic.ini
-	// back byte for byte once we're done switching (any return below), so their profile
-	// is exactly as they left it.
-	std::shared_ptr<void> restoreTheirs;
-	if (before != PROFILE) {
-		char *dir = obs_frontend_get_current_profile_path();
-		QString ini = QString::fromUtf8(dir ? dir : "") + "/basic.ini";
-		bfree(dir);
-		QFile f(ini);
-		if (f.open(QIODevice::ReadOnly)) {
-			QByteArray bytes = f.readAll();
-			f.close();
-			restoreTheirs = std::shared_ptr<void>(nullptr, [ini, bytes](void *) {
-				QFile out(ini);
-				if (out.open(QIODevice::ReadOnly) && out.readAll() == bytes)
-					return;
-				out.close();
-				if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
-				    out.write(bytes) == bytes.size())
-					obs_log(LOG_INFO, "put back %s as it was", ini.toUtf8().constData());
-				else
-					obs_log(LOG_WARNING, "couldn't put back %s", ini.toUtf8().constData());
-			});
-		}
-	}
+	// OBS saves every profile it switches away from, filling in each default it holds in
+	// memory: their settings keep their values, but the file grows. Their basic.ini goes
+	// back byte for byte once we're done switching (any return below).
+	std::vector<std::shared_ptr<void>> putBack;
+	if (before != PROFILE)
+		putBack.push_back(keepBytes(profileIni(before)));
 	if (before != PROFILE) {
 		// remembered even if the rest fails: "Back to my old setup" takes them there
 		r.previousProfile = before;
@@ -229,6 +250,9 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 			r.message = "Set up. Restart OBS once so the new encoder loads.";
 			return r;
 		}
+		// switching through it rewrites that one too
+		if (other != before)
+			putBack.push_back(keepBytes(profileIni(other)));
 		obs_frontend_set_current_profile(other.toUtf8().constData());
 		obs_frontend_set_current_profile(PROFILE);
 	}
