@@ -40,7 +40,7 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE CURL::libcurl)
 
 target_sources(
   ${CMAKE_PROJECT_NAME}
-  PRIVATE src/plugin-main.cpp src/ts-api.cpp src/ts-config.cpp src/ts-dock.cpp src/ts-setup.cpp
+  PRIVATE src/plugin-main.cpp src/ts-api.cpp src/ts-config.cpp src/ts-dock.cpp src/ts-setup.cpp src/ts-sources.cpp
 )
 
 set_target_properties_plugin(${CMAKE_PROJECT_NAME} PROPERTIES OUTPUT_NAME ${_name})
