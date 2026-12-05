@@ -5,13 +5,16 @@
 
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QComboBox>
 #include <QElapsedTimer>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QSysInfo>
 #include <QTimer>
@@ -21,6 +24,7 @@
 #include <algorithm>
 #include <memory>
 
+#include "ts-audio.hpp"
 #include "ts-setup.hpp"
 #include "ts-sources.hpp"
 
@@ -129,16 +133,87 @@ TangiStreamDock::TangiStreamDock(QWidget *parent) : QWidget(parent), cfg(tsLoadC
 	alertsNote->hide();
 	ml->addWidget(alertsButton);
 	ml->addWidget(alertsNote);
+
+	ml->addSpacing(6);
+	audioButton = new QPushButton("Audio tracks");
+	audioButton->setToolTip("Put your mic, game, music and Discord on tracks of their own, so TangiStream "
+				"can mix them differently for each platform.");
+	audioSummary = new QLabel;
+	audioSummary->setWordWrap(true);
+	audioMsg = new QLabel;
+	audioMsg->setWordWrap(true);
+	undoAudioButton = new QPushButton("Undo audio setup");
+	undoAudioButton->setToolTip("Puts every source's track checkboxes back the way they were.");
+	ml->addWidget(audioButton);
+	ml->addWidget(audioSummary);
+	ml->addWidget(audioMsg);
+	ml->addWidget(undoAudioButton);
 	ml->addStretch();
+	// their own OBS profile is one click away: nothing we do is a one-way door
+	profileButton = new QPushButton;
+	ml->addWidget(profileButton);
 	account = new QLabel;
 	account->setWordWrap(true);
 	account->setOpenExternalLinks(false);
 	ml->addWidget(account);
 	pages->addWidget(main);
 
+	// ---------- audio tracks ----------
+	auto *audio = new QWidget;
+	auto *al = new QVBoxLayout(audio);
+	al->setContentsMargins(0, 0, 0, 0);
+	auto *audioTitle = new QLabel("<b>Audio tracks</b>");
+	audioIntro = new QLabel;
+	audioIntro->setWordWrap(true);
+	audioIntro->hide();
+	auto *explain = new QLabel(
+		"SRT carries up to 6 separate audio tracks. TangiStream mixes them differently for each platform: "
+		"music on Twitch but not on YouTube (VOD copyright), Discord only where you want it. "
+		"Track 1 stays your normal full mix.");
+	explain->setWordWrap(true);
+	auto *pick = new QLabel("What is each source?");
+	pick->setStyleSheet("font-weight: 700;");
+	audioRows = new QWidget;
+	audioGrid = new QGridLayout(audioRows);
+	audioGrid->setContentsMargins(0, 0, 0, 0);
+	audioGrid->setColumnStretch(0, 1);
+	auto *scroll = new QScrollArea;
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidget(audioRows);
+	auto *shared = new QLabel("Alerts and Other share track 6.");
+	shared->setWordWrap(true);
+	shared->setStyleSheet("color: #8d95a8;");
+	audioNote = new QLabel;
+	audioNote->setWordWrap(true);
+	audioApply = new QPushButton("Apply");
+	audioApply->setMinimumHeight(36);
+	auto *audioBack = new QPushButton("Not now");
+	auto *ab = new QHBoxLayout;
+	ab->addWidget(audioApply, 1);
+	ab->addWidget(audioBack);
+	al->addWidget(audioTitle);
+	al->addWidget(audioIntro);
+	al->addWidget(explain);
+	al->addSpacing(4);
+	al->addWidget(pick);
+	al->addWidget(scroll, 1);
+	al->addWidget(shared);
+	al->addWidget(audioNote);
+	al->addLayout(ab);
+	pages->addWidget(audio);
+	connect(audioApply, &QPushButton::clicked, this, &TangiStreamDock::applyAudioPage);
+	connect(audioBack, &QPushButton::clicked, this, [this]() {
+		pages->setCurrentIndex(1);
+		render();
+	});
+
 	connect(bigButton, &QPushButton::clicked, this, &TangiStreamDock::pressBig);
 	connect(setupButton, &QPushButton::clicked, this, &TangiStreamDock::runSetup);
 	connect(alertsButton, &QPushButton::clicked, this, &TangiStreamDock::addAlerts);
+	connect(audioButton, &QPushButton::clicked, this, [this]() { showAudio(); });
+	connect(undoAudioButton, &QPushButton::clicked, this, &TangiStreamDock::undoAudioSetup);
+	connect(profileButton, &QPushButton::clicked, this, &TangiStreamDock::switchProfile);
 	connect(account, &QLabel::linkActivated, this, [this](const QString &link) {
 		if (link == "signout")
 			signOut();
@@ -204,6 +279,7 @@ void TangiStreamDock::onFrontendEvent(enum obs_frontend_event event, void *data)
 		break;
 	}
 	case OBS_FRONTEND_EVENT_PROFILE_CHANGED:
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED:
 		self->render();
 		break;
 	default:
@@ -384,6 +460,9 @@ void TangiStreamDock::render()
 		return;
 	QString color = "#8d95a8", t, d, action;
 	bool setUp = !profile.isEmpty() && tsIsSetUp(profile);
+	QString onProfile = tsCurrentProfile();
+	bool onOurs = onProfile == TS_PROFILE;
+	bool oursExists = onOurs || tsProfileExists(TS_PROFILE);
 	QList<Job> jobs = destJobs(outputs);
 	bool obsSeen = outputs["live"].toObject()["main"].toBool();
 	if (streaming && obsSeen)
@@ -410,6 +489,12 @@ void TangiStreamDock::render()
 		color = "#ef5a5a";
 		t = "TangiStream's video server is restarting";
 		d = "It comes back on its own in a few seconds.";
+	} else if (!setUp && !onOurs && oursExists) {
+		// they switched back to their own profile: say so, and how to come back
+		color = "#f2b544";
+		t = "OBS is on your own profile '" + onProfile + "'";
+		d = "TangiStream's settings are in the TangiStream profile; yours stays as it is.";
+		action = "Use the TangiStream profile";
 	} else if (!setUp) {
 		color = "#f2b544";
 		t = "OBS isn't set up for TangiStream yet";
@@ -468,6 +553,8 @@ void TangiStreamDock::render()
 	actionButton->setText(action);
 	if (action == "Set up OBS")
 		connect(actionButton, &QPushButton::clicked, this, &TangiStreamDock::runSetup);
+	else if (action == "Use the TangiStream profile")
+		connect(actionButton, &QPushButton::clicked, this, &TangiStreamDock::switchProfile);
 	else if (!action.isEmpty())
 		connect(actionButton, &QPushButton::clicked, this,
 			[this]() { QDesktopServices::openUrl(QUrl(cfg.server + "/")); });
@@ -500,6 +587,25 @@ void TangiStreamDock::render()
 	alertsButton->setToolTip(alertsOffered ? "Puts your TangiStream alerts (follows, subs, raids…) in the scene "
 						 "you're editing, as a Browser source."
 					       : "Your TangiStream server doesn't offer alerts yet.");
+	QJsonObject audio = audioState();
+	QString summary = ts::audioSummary(audio);
+	if (!summary.isEmpty() && audio["mode"].toString() == "names")
+		summary = "Tracks named (checkboxes unchanged): " + summary;
+	audioSummary->setText(summary);
+	audioSummary->setVisible(!summary.isEmpty());
+	audioMsg->setVisible(!audioMsg->text().isEmpty());
+	undoAudioButton->setVisible(!audio.isEmpty());
+
+	// "Back to my old setup" while on ours; the way back to ours while on theirs
+	bool back = onOurs && !cfg.previousProfile.isEmpty() && cfg.previousProfile != TS_PROFILE &&
+		    tsProfileExists(cfg.previousProfile);
+	bool toOurs = !onOurs && oursExists && action != "Use the TangiStream profile";
+	profileButton->setVisible(back || toOurs);
+	profileButton->setText(back ? "Back to my old setup ('" + cfg.previousProfile + "')"
+				    : "Use the TangiStream profile");
+	profileButton->setToolTip(back ? "Switches OBS to the profile you had before TangiStream. Nothing in it "
+					 "was changed; come back here any time."
+				       : "Switches OBS to the TangiStream profile.");
 	account->setText(
 		QString("Signed in%1 · <a href=\"%2/\">Open TangiStream</a> · <a href=\"signout\">Sign out</a>")
 			.arg(cfg.username.isEmpty() ? "" : " as " + cfg.username.toHtmlEscaped())
@@ -602,17 +708,193 @@ void TangiStreamDock::finishSetup(double mbps)
 	// leave room: a connection that's full drops frames
 	int kbps = qBound(2500, int(mbps * 1000 * 0.6) - audio, maxKbps);
 	TsSetupResult res = tsApplySetup(profile, kbps);
+	// where they came from, even when the rest failed: the way back must always work
+	if (!res.previousProfile.isEmpty())
+		cfg.previousProfile = res.previousProfile;
 	if (res.ok) {
 		cfg.bitrateKbps = kbps;
 		cfg.uploadMbps = mbps;
-		tsSaveConfig(cfg);
 	}
+	tsSaveConfig(cfg);
 	QString note = res.message;
 	if (res.ok)
 		note += QString(" Your upload: %1 Mbps.").arg(mbps, 0, 'f', 1);
 	if (res.ok && mbps < 8)
 		note += " That's tight for high quality; a wired connection helps.";
+	if (res.ok && !cfg.previousProfile.isEmpty() && cfg.previousProfile != TS_PROFILE)
+		note += QString(" %1 Your old profile '%2' is untouched: switch back any time from Profile ▸ or "
+				"the button below.")
+				.arg(res.created ? "We made a new OBS profile called TangiStream."
+						 : "Your settings are in OBS's TangiStream profile.")
+				.arg(cfg.previousProfile);
 	setupNote->setText(note);
+	render();
+	// next: the audio tracks, with what just happened on top
+	if (res.ok)
+		showAudio(note);
+}
+
+// ---------- profiles: switch between theirs and ours ----------
+
+void TangiStreamDock::switchProfile()
+{
+	if (obs_frontend_streaming_active() || obs_frontend_recording_active()) {
+		setupNote->setText("Stop streaming and recording first, then switch profiles.");
+		return;
+	}
+	QString cur = tsCurrentProfile();
+	if (cur == TS_PROFILE) {
+		if (!tsProfileExists(cfg.previousProfile))
+			return;
+		obs_frontend_set_current_profile(cfg.previousProfile.toUtf8().constData());
+		setupNote->setText("OBS is on your profile '" + cfg.previousProfile +
+				   "' again, as you had it. Press Use the TangiStream profile to come back.");
+	} else {
+		if (!tsProfileExists(TS_PROFILE))
+			return;
+		// the way back leads to the profile they just left
+		cfg.previousProfile = cur;
+		tsSaveConfig(cfg);
+		obs_frontend_set_current_profile(TS_PROFILE);
+		setupNote->setText("OBS is on the TangiStream profile.");
+	}
+	render();
+}
+
+// ---------- audio tracks: one kind of sound per track ----------
+
+QJsonObject TangiStreamDock::audioState() const
+{
+	return cfg.audio[ts::currentCollection()].toObject();
+}
+
+void TangiStreamDock::showAudio(const QString &intro)
+{
+	audioIntro->setText(intro);
+	audioIntro->setVisible(!intro.isEmpty());
+	audioNote->clear();
+	// rows from scratch: sources come and go between visits
+	for (auto &row : audioCombos)
+		row.second->deleteLater();
+	audioCombos.clear();
+	while (QLayoutItem *item = audioGrid->takeAt(0)) {
+		if (item->widget())
+			item->widget()->deleteLater();
+		delete item;
+	}
+	QJsonObject saved = audioState()["roles"].toObject();
+	QList<ts::AudioSource> sources = ts::audioSources();
+	int row = 0;
+	for (const ts::AudioSource &a : sources) {
+		auto *name = new QLabel(a.name);
+		name->setToolTip(a.kind);
+		auto *combo = new QComboBox;
+		ts::Role chosen = saved.contains(a.uuid) ? ts::roleFromKey(saved[a.uuid].toString()) : a.suggested;
+		for (ts::Role r : ts::allRoles()) {
+			int track = ts::roleTrack(r);
+			combo->addItem(track ? QString("%1 (track %2)").arg(ts::roleLabel(r)).arg(track)
+					     : ts::roleLabel(r),
+				       (int)r);
+			if (r == chosen)
+				combo->setCurrentIndex(combo->count() - 1);
+		}
+		audioGrid->addWidget(name, row, 0);
+		audioGrid->addWidget(combo, row, 1);
+		audioCombos.append({a.uuid, combo});
+		row++;
+	}
+	if (sources.isEmpty())
+		audioGrid->addWidget(new QLabel("No audio sources in your scenes yet. Add your mic and desktop "
+						"audio in OBS, then come back."),
+				     0, 0, 1, 2);
+	audioApply->setEnabled(!sources.isEmpty());
+	pages->setCurrentIndex(2);
+}
+
+void TangiStreamDock::applyAudioPage()
+{
+	if (obs_frontend_streaming_active() || obs_frontend_recording_active()) {
+		audioNote->setText("Stop streaming and recording first, then apply.");
+		return;
+	}
+	QMap<QString, ts::Role> roles;
+	for (const auto &row : audioCombos)
+		roles[row.first] = (ts::Role)row.second->currentData().toInt();
+
+	QString coll = ts::currentCollection();
+	QJsonObject state = audioState();
+	ts::AudioMode mode = ts::AudioMode::Add;
+	// before our first change: are tracks 2-6 someone else's already?
+	if (state["backup"].toObject().isEmpty()) {
+		QStringList busy = ts::sourcesUsingTracks(ts::audioSources(), state);
+		if (!busy.isEmpty()) {
+			QMessageBox box(this);
+			box.setWindowTitle("TangiStream");
+			box.setIcon(QMessageBox::Question);
+			box.setText("These sources already use audio tracks 2-6:");
+			box.setInformativeText(
+				"• " + busy.join("\n• ") +
+				"\n\nOBS ticks all six tracks on every new source, so this is usual, but you may "
+				"also record those tracks. TangiStream can use tracks 2-6 anyway (your checkboxes "
+				"are saved first and Undo audio setup puts them back), or only name the tracks and "
+				"leave the checkboxes to you. Track 1 is never changed.");
+			QPushButton *use = box.addButton("Use them anyway", QMessageBox::AcceptRole);
+			QPushButton *names = box.addButton("Only name the tracks", QMessageBox::ActionRole);
+			QPushButton *skip = box.addButton("Skip", QMessageBox::RejectRole);
+			box.setDefaultButton(use);
+			box.setEscapeButton(skip);
+			box.exec();
+			if (box.clickedButton() == use)
+				mode = ts::AudioMode::Claim;
+			else if (box.clickedButton() == names)
+				mode = ts::AudioMode::NamesOnly;
+			else {
+				audioNote->setText("Nothing changed.");
+				return;
+			}
+		}
+	}
+
+	QString msg;
+	if (!ts::applyAudio(roles, mode, state, &msg)) {
+		audioNote->setText(msg);
+		return;
+	}
+	cfg.audio[coll] = state;
+	tsSaveConfig(cfg);
+	audioMsg->setText(msg);
+	pages->setCurrentIndex(1);
+	render();
+
+	// the panel's mixer shows the same names, and auto mix knows which track is which
+	api.post("/api/v1/audio", ts::audioBody(roles),
+		 [this, msg](int status, const QJsonObject &, const QString &err) {
+			 if (status == 401) {
+				 signOut();
+				 return;
+			 }
+			 audioMsg->setText(msg + (status == 200 ? " TangiStream's mixer has the track names now."
+								: " Couldn't send the track names to TangiStream (" +
+									  err + "): apply again later."));
+			 render();
+		 });
+}
+
+void TangiStreamDock::undoAudioSetup()
+{
+	if (obs_frontend_streaming_active() || obs_frontend_recording_active()) {
+		audioMsg->setText("Stop streaming and recording first, then undo.");
+		render();
+		return;
+	}
+	QJsonObject state = audioState();
+	int n = ts::undoAudio(state);
+	cfg.audio.remove(ts::currentCollection());
+	tsSaveConfig(cfg);
+	audioMsg->setText(n ? QString("Put back the track checkboxes of %1 source%2 exactly as they were.")
+					  .arg(n)
+					  .arg(n == 1 ? "" : "s")
+			    : "Audio setup undone (no checkboxes needed changing).");
 	render();
 }
 
