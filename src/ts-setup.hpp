@@ -12,11 +12,21 @@
 #include <QJsonObject>
 #include <QString>
 
+/** Our profile's name: "TangiStream" */
+extern const char *TS_PROFILE;
+
 struct TsSetupResult {
 	bool ok = false;
 	QString message;
 	QString encoderName;
+	/** the profile OBS was on before ours (empty when it already was ours) */
+	QString previousProfile;
+	/** ours didn't exist: made just now as a copy of previousProfile */
+	bool created = false;
 };
+
+QString tsCurrentProfile();
+bool tsProfileExists(const QString &name);
 
 /** OBS streams to this profile's server already */
 bool tsIsSetUp(const QJsonObject &profile);

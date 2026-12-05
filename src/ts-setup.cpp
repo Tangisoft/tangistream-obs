@@ -8,7 +8,8 @@
 #include <QJsonArray>
 #include <QStringList>
 
-static const char *PROFILE = "TangiStream";
+const char *TS_PROFILE = "TangiStream";
+static const char *PROFILE = TS_PROFILE;
 
 // Best first. jim_nvenc is the pre-31 NVENC id; deprecated ids are skipped below.
 static const char *FALLBACK_ENCODERS[] = {
@@ -66,6 +67,17 @@ static QString currentProfile()
 	QString s = QString::fromUtf8(p ? p : "");
 	bfree(p);
 	return s;
+}
+
+bool tsProfileExists(const QString &name)
+{
+	QByteArray n = name.toUtf8();
+	return !n.isEmpty() && profileExists(n.constData());
+}
+
+QString tsCurrentProfile()
+{
+	return currentProfile();
 }
 
 /** Encoder settings OBS reads from streamEncoder.json at every stream start */
@@ -132,13 +144,17 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 		return r;
 	}
 
-	// a copy of their profile, so their own settings stay as they were
+	// a copy of their profile, so their own settings stay as they were. Nothing below
+	// writes a setting until OBS is on ours: the check after the switch guards that.
 	QString before = currentProfile();
 	if (before != PROFILE) {
-		if (profileExists(PROFILE))
-			obs_frontend_set_current_profile(PROFILE);
-		else
+		// remembered even if the rest fails: "Back to my old setup" takes them there
+		r.previousProfile = before;
+		r.created = !profileExists(PROFILE);
+		if (r.created)
 			obs_frontend_duplicate_profile(PROFILE);
+		else
+			obs_frontend_set_current_profile(PROFILE);
 	}
 	if (currentProfile() != PROFILE) {
 		r.message = "Couldn't switch to the TangiStream profile.";
