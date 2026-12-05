@@ -37,6 +37,8 @@ private:
 	void loadProfile();
 	void runSetup();
 	void finishSetup(double mbps);
+	void addAlerts();
+	void placeAlerts(const QJsonObject &alerts);
 	void sample();
 	void render();
 	void pressBig();
@@ -64,6 +66,8 @@ private:
 	QPushButton *bigButton;
 	QPushButton *setupButton;
 	QLabel *setupNote;
+	QPushButton *alertsButton;
+	QLabel *alertsNote;
 	QLabel *account;
 	QTimer *pollTimer;
 	QTimer *sampleTimer;

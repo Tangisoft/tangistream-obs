@@ -22,6 +22,7 @@
 #include <memory>
 
 #include "ts-setup.hpp"
+#include "ts-sources.hpp"
 
 // The API's destination ids and how a streamer says them
 static QString destName(const QString &id)
@@ -120,6 +121,14 @@ TangiStreamDock::TangiStreamDock(QWidget *parent) : QWidget(parent), cfg(tsLoadC
 	setupNote->setWordWrap(true);
 	ml->addWidget(setupButton);
 	ml->addWidget(setupNote);
+
+	ml->addSpacing(6);
+	alertsButton = new QPushButton("Add alerts to this scene");
+	alertsNote = new QLabel;
+	alertsNote->setWordWrap(true);
+	alertsNote->hide();
+	ml->addWidget(alertsButton);
+	ml->addWidget(alertsNote);
 	ml->addStretch();
 	account = new QLabel;
 	account->setWordWrap(true);
@@ -129,6 +138,7 @@ TangiStreamDock::TangiStreamDock(QWidget *parent) : QWidget(parent), cfg(tsLoadC
 
 	connect(bigButton, &QPushButton::clicked, this, &TangiStreamDock::pressBig);
 	connect(setupButton, &QPushButton::clicked, this, &TangiStreamDock::runSetup);
+	connect(alertsButton, &QPushButton::clicked, this, &TangiStreamDock::addAlerts);
 	connect(account, &QLabel::linkActivated, this, [this](const QString &link) {
 		if (link == "signout")
 			signOut();
@@ -484,6 +494,12 @@ void TangiStreamDock::render()
 		setupNote->setText(QString("Last set up at %1 kbps (upload %2 Mbps).")
 					   .arg(cfg.bitrateKbps)
 					   .arg(cfg.uploadMbps, 0, 'f', 1));
+	// older servers have no alerts page: the button stays, greyed, and says why
+	bool alertsOffered = profile.isEmpty() || profile["alerts"].isObject();
+	alertsButton->setEnabled(alertsOffered);
+	alertsButton->setToolTip(alertsOffered ? "Puts your TangiStream alerts (follows, subs, raids…) in the scene "
+						 "you're editing, as a Browser source."
+					       : "Your TangiStream server doesn't offer alerts yet.");
 	account->setText(
 		QString("Signed in%1 · <a href=\"%2/\">Open TangiStream</a> · <a href=\"signout\">Sign out</a>")
 			.arg(cfg.username.isEmpty() ? "" : " as " + cfg.username.toHtmlEscaped())
@@ -598,4 +614,53 @@ void TangiStreamDock::finishSetup(double mbps)
 		note += " That's tight for high quality; a wired connection helps.";
 	setupNote->setText(note);
 	render();
+}
+
+// ---------- alerts: a Browser source on the server's alerts page ----------
+
+void TangiStreamDock::addAlerts()
+{
+	alertsButton->setEnabled(false);
+	alertsNote->setText("Getting your alerts page…");
+	alertsNote->show();
+	// fresh: the page's address can change (a new overlay token in the panel)
+	api.get("/api/v1/obs/profile", [this](int status, const QJsonObject &b, const QString &err) {
+		alertsButton->setEnabled(true);
+		if (status == 401) {
+			signOut();
+			return;
+		}
+		if (status == 200)
+			profile = b;
+		else if (profile.isEmpty()) {
+			alertsNote->setText("Couldn't reach TangiStream: " + err);
+			return;
+		}
+		if (!profile["alerts"].isObject()) {
+			alertsNote->setText("Your TangiStream server doesn't offer alerts yet.");
+			render();
+			return;
+		}
+		placeAlerts(profile["alerts"].toObject());
+		render();
+	});
+}
+
+void TangiStreamDock::placeAlerts(const QJsonObject &alerts)
+{
+	QString err;
+	switch (ts::addAlertsSource(alerts, &err)) {
+	case ts::AlertsResult::Added:
+		alertsNote->setText("Added — drag it where you want");
+		break;
+	case ts::AlertsResult::Updated:
+		alertsNote->setText("Updated the alerts source");
+		break;
+	case ts::AlertsResult::Failed:
+		alertsNote->setText(err);
+		// no Browser source is something only they can fix: say it where they'll see it
+		if (!obs_source_get_display_name("browser_source"))
+			QMessageBox::information(this, "TangiStream", err);
+		break;
+	}
 }

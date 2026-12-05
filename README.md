@@ -14,6 +14,9 @@ A **TangiStream** dock in OBS:
 3. **One light** says what matters in plain words: ready, live on Twitch and Kick, your upload is
    dropping frames, OBS couldn't reach TangiStream, a platform is having trouble.
 4. **Where to go live** + **one button**: Go live (picks the places, then starts OBS), End stream.
+5. **Add alerts to this scene**: puts your TangiStream alerts in the scene you're editing as a
+   Browser source (the page from `/api/v1/obs/profile` → `alerts`), fitted to the canvas and
+   selected so you can drag it. Pressing it again refreshes the page address and size.
 
 ## Build
 
@@ -29,7 +32,9 @@ docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --build build_x86_64
 ```
 
 `tools/obs-e2e.mjs` runs real OBS headless with the plugin against a throwaway TangiStream
-(never the live one) and screenshots the dock: signed out, signed in, set up, Go live.
+(never the live one) and screenshots the dock: signed out, signed in, set up, alerts, Go live.
+It checks the saved scene for the alerts Browser source (stubbing `alerts` in the profile when
+the test server is older than that).
 
 `TANGISTREAM_SERVER=http://localhost:8177` points the plugin at a test server.
 
