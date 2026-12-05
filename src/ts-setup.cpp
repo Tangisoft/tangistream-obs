@@ -5,8 +5,11 @@
 #include <plugin-support.h>
 #include <util/config-file.h>
 
+#include <QFile>
 #include <QJsonArray>
 #include <QStringList>
+
+#include <memory>
 
 const char *TS_PROFILE = "TangiStream";
 static const char *PROFILE = TS_PROFILE;
@@ -147,6 +150,32 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 	// a copy of their profile, so their own settings stay as they were. Nothing below
 	// writes a setting until OBS is on ours: the check after the switch guards that.
 	QString before = currentProfile();
+	// OBS saves the profile it switches away from, filling in every default it holds in
+	// memory: their settings keep their values, but the file grows. Put their basic.ini
+	// back byte for byte once we're done switching (any return below), so their profile
+	// is exactly as they left it.
+	std::shared_ptr<void> restoreTheirs;
+	if (before != PROFILE) {
+		char *dir = obs_frontend_get_current_profile_path();
+		QString ini = QString::fromUtf8(dir ? dir : "") + "/basic.ini";
+		bfree(dir);
+		QFile f(ini);
+		if (f.open(QIODevice::ReadOnly)) {
+			QByteArray bytes = f.readAll();
+			f.close();
+			restoreTheirs = std::shared_ptr<void>(nullptr, [ini, bytes](void *) {
+				QFile out(ini);
+				if (out.open(QIODevice::ReadOnly) && out.readAll() == bytes)
+					return;
+				out.close();
+				if (out.open(QIODevice::WriteOnly | QIODevice::Truncate) &&
+				    out.write(bytes) == bytes.size())
+					obs_log(LOG_INFO, "put back %s as it was", ini.toUtf8().constData());
+				else
+					obs_log(LOG_WARNING, "couldn't put back %s", ini.toUtf8().constData());
+			});
+		}
+	}
 	if (before != PROFILE) {
 		// remembered even if the rest fails: "Back to my old setup" takes them there
 		r.previousProfile = before;

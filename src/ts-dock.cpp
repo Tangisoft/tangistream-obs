@@ -782,6 +782,8 @@ void TangiStreamDock::showAudio(const QString &intro)
 			item->widget()->deleteLater();
 		delete item;
 	}
+	for (int r = 0; r < audioGrid->rowCount(); r++)
+		audioGrid->setRowStretch(r, 0);
 	QJsonObject saved = audioState()["roles"].toObject();
 	QList<ts::AudioSource> sources = ts::audioSources();
 	int row = 0;
@@ -803,6 +805,8 @@ void TangiStreamDock::showAudio(const QString &intro)
 		audioCombos.append({a.uuid, combo});
 		row++;
 	}
+	// rows stay together at the top
+	audioGrid->setRowStretch(row, 1);
 	if (sources.isEmpty())
 		audioGrid->addWidget(new QLabel("No audio sources in your scenes yet. Add your mic and desktop "
 						"audio in OBS, then come back."),
