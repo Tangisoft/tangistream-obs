@@ -107,7 +107,7 @@ fs.mkdirSync(cfgDir, { recursive: true });
 // page's Apply, and "Undo audio setup" (on a fresh start: no notes above it)
 const ALERTS_XY = process.env.ALERTS_XY || '1109 372';
 const APPLY_XY = process.env.APPLY_XY || '1063 920';
-const UNDO_XY = process.env.UNDO_XY || '1109 432';
+const UNDO_XY = process.env.UNDO_XY || '1109 450';
 
 let obs;
 async function runObs(name, waitMs, actions = '') {
@@ -139,6 +139,12 @@ function readMasks() {
   const all = [c.DesktopAudioDevice1, c.AuxAudioDevice1, ...c.sources].filter(Boolean);
   return Object.fromEntries(Object.entries(UUID).filter(([k]) => k !== 'scene').map(([k, u]) => [k, all.find((s) => s.uuid === u)?.mixers]));
 }
+/** The alerts Browser source as OBS saved it (sound through OBS, monitoring, tracks) */
+function readAlerts() {
+  const c = JSON.parse(execFileSync('sudo', ['cat', path.join(obsDir, 'basic/scenes/Mine.json')]).toString());
+  const s = c.sources.find((x) => x.name === (profileAlerts ?? ALERTS_STUB).sourceName);
+  return s && { reroute: s.settings.reroute_audio, monitoring: s.monitoring_type, mixers: s.mixers };
+}
 
 try {
   await runObs('signed-out', 12000);
@@ -163,6 +169,7 @@ try {
      xdotool mousemove ${ALERTS_XY} click 1; sleep 3; xwd -root -silent | convert xwd:- /out/alerts-updated.png;
      xdotool mousemove 1109 180 click 1; sleep 6; xwd -root -silent | convert xwd:- /out/go-live.png;`);
   const applied = readMasks();
+  const alertsAudio = readAlerts();
   await runObs('undo', 12000, `xdotool mousemove ${UNDO_XY} click 1; sleep 3; xwd -root -silent | convert xwd:- /out/audio-undone.png;`);
   const undone = readMasks();
   // Go live: OBS starts sending (SRT to the dead test host) and the panel opens in the browser
@@ -180,6 +187,11 @@ try {
   console.log(`alerts (${alertsFrom ?? 'no profile fetched'}):`, src ? { id: src.id, url: src.settings.url, width: src.settings.width, height: src.settings.height } : 'missing', '| in scenes:', items.map((i) => `${i.scene} bounds ${i.bounds_type}:${i.bounds?.x}x${i.bounds?.y}`));
   const okAlerts = src?.id === 'browser_source' && src.settings.url === want.url && src.settings.width === want.width && src.settings.height === want.height && items.length === 1;
   check('alerts source', okAlerts);
+  // its sound reaches OBS's mixer (else it's on no track and never on stream), the streamer hears
+  // it (monitor and output = 2), and with the audio step done it's on track 6 only (+ track 1 as it was)
+  console.log('alerts audio:', alertsAudio);
+  check('alerts sound through OBS, monitored', alertsAudio?.reroute === true && alertsAudio?.monitoring === 2);
+  check('alerts on the Alerts track', alertsAudio && (alertsAudio.mixers & 0x3e) === 0x20);
 
   // non-destructive: the streamer's own profile, byte for byte
   // (OBS rewrites a profile it switches away from, defaults and all: the plugin puts Mine's back)
@@ -205,6 +217,8 @@ try {
   console.log('POST /api/v1/audio:', JSON.stringify(sentAudio));
   check('server got the track names + roles', sentAudio?.status === 200 && sentAudio.sent.tracks?.slice(0, 4).join() === 'Full mix,Mic,Game,Music' &&
     sentAudio.sent.roles?.join() === 'off,voice,game,music,off,off' && sentAudio.got.audio?.tracks?.[1] === 'Mic');
+  // the alerts joining track 6 tells the panel too
+  check('server got the Alerts track', audioPosts.length === 2 && sentAudio?.sent.tracks?.[5] === 'Alerts');
   console.log('shots in', out);
 } finally {
   try { execFileSync('docker', ['rm', '-f', 'ts-obs-e2e'], { stdio: 'ignore' }); } catch {}

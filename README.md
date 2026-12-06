@@ -47,7 +47,8 @@ docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --build build_x86_64
 alerts, Go live, Undo audio setup. OBS starts on a seeded profile "Mine" and scene collection; it
 checks Mine's files are byte-identical afterwards, track 1 untouched and the role tracks added on
 every source, the track names in the TangiStream profile, the names and roles the server got,
-every mask back after Undo, and the alerts Browser source (stubbing `alerts` in the profile when
+every mask back after Undo, and the alerts Browser source with its sound through OBS, monitored and
+on the Alerts track (stubbing `alerts` in the profile when
 the test server is older than that). Dock clicks are fixed screen spots (`ALERTS_XY`,
 `APPLY_XY`, `UNDO_XY` override them): check the screenshots after a dock layout change.
 

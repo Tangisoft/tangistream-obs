@@ -15,7 +15,9 @@ enum class AlertsResult {
 	Updated, // already in this scene: its page and size refreshed
 };
 
-/** Make (or refresh) the alerts Browser source and put it in the scene being edited */
-AlertsResult addAlertsSource(const QJsonObject &alerts, QString *err);
+/** Make (or refresh) the alerts Browser source and put it in the scene being edited. Its sound
+ *  goes through OBS (Control audio via OBS, monitored so the streamer hears it too): an alert
+ *  read aloud is only on stream if OBS's mixer has it. `uuid` gets the source's id. */
+AlertsResult addAlertsSource(const QJsonObject &alerts, QString *err, QString *uuid = nullptr);
 
 } // namespace ts
