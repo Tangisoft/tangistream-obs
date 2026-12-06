@@ -35,7 +35,24 @@ static void placeNew(obs_scene_t *scene, obs_sceneitem_t *item)
 	obs_sceneitem_select(item, true);
 }
 
-AlertsResult addAlertsSource(const QJsonObject &alerts, QString *err)
+/** The alerts' sound through OBS's mixer, and in the streamer's headphones. Without
+ *  "Control audio via OBS" a Browser source plays straight to the speakers: OBS never has it,
+ *  so it's on no track and never reaches the stream (John, 2026-12-06). */
+static void routeSound(obs_source_t *source)
+{
+	OBSDataAutoRelease now = obs_source_get_settings(source);
+	if (!obs_data_get_bool(now, "reroute_audio")) {
+		OBSDataAutoRelease on = obs_data_create();
+		obs_data_set_bool(on, "reroute_audio", true);
+		obs_source_update(source, on);
+	}
+	// monitor-only would keep it off the stream, so only "off" is changed; OBS 30+ drops the
+	// copy Desktop Audio would catch when it captures the monitoring device
+	if (obs_source_get_monitoring_type(source) == OBS_MONITORING_TYPE_NONE)
+		obs_source_set_monitoring_type(source, OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT);
+}
+
+AlertsResult addAlertsSource(const QJsonObject &alerts, QString *err, QString *uuid)
 {
 	auto fail = [err](const QString &why) {
 		if (err)
@@ -77,19 +94,23 @@ AlertsResult addAlertsSource(const QJsonObject &alerts, QString *err)
 			return fail(QString("You already have a source named \"%1\" that isn't a Browser source. "
 					    "Rename it, then try again.")
 					    .arg(name));
-		// only the page and its size: their own tweaks (CSS, FPS, audio) stay
+		// the page and its size, and its sound through OBS: their other tweaks (CSS, FPS, volume) stay
 		obs_source_update(source, settings);
+		routeSound(source);
 	} else {
 		// keep the page running when it's hidden or in another scene: an alert that
 		// arrives while it's off screen shouldn't need the page to load first
 		obs_data_set_bool(settings, "shutdown", false);
 		obs_data_set_bool(settings, "restart_when_active", false);
-		obs_data_set_bool(settings, "reroute_audio", false);
+		obs_data_set_bool(settings, "reroute_audio", true);
 		source = obs_source_create(BROWSER, nameUtf8.constData(), settings, nullptr);
 		if (!source)
 			return fail("OBS couldn't make the Browser source.");
+		routeSound(source);
 		created = true;
 	}
+	if (uuid)
+		*uuid = QString::fromUtf8(obs_source_get_uuid(source));
 
 	// already here (a group counts): leave it where they put it
 	if (!created && obs_scene_find_source_recursive(scene, nameUtf8.constData()))

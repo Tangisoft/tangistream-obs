@@ -41,6 +41,7 @@ private:
 	void finishSetup(double mbps);
 	void addAlerts();
 	void placeAlerts(const QJsonObject &alerts);
+	void alertsOnTrack(const QString &uuid);
 	void sample();
 	void render();
 	// profiles: theirs and ours

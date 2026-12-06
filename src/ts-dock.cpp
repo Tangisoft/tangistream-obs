@@ -1,6 +1,7 @@
 #include "ts-dock.hpp"
 
 #include <obs-module.h>
+#include <obs.hpp>
 #include <plugin-support.h>
 
 #include <QDateTime>
@@ -934,19 +935,56 @@ void TangiStreamDock::addAlerts()
 
 void TangiStreamDock::placeAlerts(const QJsonObject &alerts)
 {
-	QString err;
-	switch (ts::addAlertsSource(alerts, &err)) {
+	QString err, uuid;
+	switch (ts::addAlertsSource(alerts, &err, &uuid)) {
 	case ts::AlertsResult::Added:
-		alertsNote->setText("Added — drag it where you want");
+		alertsNote->setText("Added, with its sound through OBS (you hear it too). Drag it where you want.");
 		break;
 	case ts::AlertsResult::Updated:
-		alertsNote->setText("Updated the alerts source");
+		alertsNote->setText("Updated the alerts source; its sound goes through OBS.");
 		break;
 	case ts::AlertsResult::Failed:
 		alertsNote->setText(err);
 		// no Browser source is something only they can fix: say it where they'll see it
 		if (!obs_source_get_display_name("browser_source"))
 			QMessageBox::information(this, "TangiStream", err);
-		break;
+		return;
 	}
+	alertsOnTrack(uuid);
+}
+
+/** Audio tracks already set up: the alerts join the Alerts track (6) like any other sound, through
+ *  the same apply (backed up first, Undo puts it back) and the panel hears about it. Not set up
+ *  yet: the Audio tracks page suggests Alerts for it when they get there. */
+void TangiStreamDock::alertsOnTrack(const QString &uuid)
+{
+	QJsonObject state = audioState();
+	QJsonObject saved = state["roles"].toObject();
+	if (uuid.isEmpty() || saved.isEmpty() || state["mode"].toString() == "names")
+		return;
+	if (saved.contains(uuid) && ts::roleFromKey(saved[uuid].toString()) != ts::Role::Off)
+		return;
+	QMap<QString, ts::Role> roles;
+	for (auto it = saved.begin(); it != saved.end(); ++it)
+		roles[it.key()] = ts::roleFromKey(it.value().toString());
+	roles[uuid] = ts::Role::Alerts;
+	QString msg;
+	if (!ts::applyAudio(roles, ts::AudioMode::Add, state, &msg)) {
+		alertsNote->setText(alertsNote->text() + " Put it on the Alerts track from Audio tracks: " + msg);
+		return;
+	}
+	// OBS ticks every track on a new source and Add only adds: the alerts would be in the Mic,
+	// Game and Music mixes too (heard twice wherever two of them meet). This one source keeps
+	// track 1 as it was and the Alerts track only; its mask before is in the backup for Undo.
+	OBSSourceAutoRelease src = obs_get_source_by_uuid(uuid.toUtf8().constData());
+	if (src)
+		obs_source_set_audio_mixers(src, (obs_source_get_audio_mixers(src) & 1u) |
+							 (1u << (ts::roleTrack(ts::Role::Alerts) - 1)));
+	cfg.audio[ts::currentCollection()] = state;
+	tsSaveConfig(cfg);
+	alertsNote->setText(alertsNote->text() + " It's on track 6 (Alerts).");
+	api.post("/api/v1/audio", ts::audioBody(roles), [this](int status, const QJsonObject &, const QString &) {
+		if (status == 401)
+			signOut();
+	});
 }
