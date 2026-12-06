@@ -13,6 +13,8 @@
 #include "ts-api.hpp"
 #include "ts-config.hpp"
 
+class QComboBox;
+class QGridLayout;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -41,6 +43,13 @@ private:
 	void placeAlerts(const QJsonObject &alerts);
 	void sample();
 	void render();
+	// profiles: theirs and ours
+	void switchProfile();
+	// audio tracks page
+	void showAudio(const QString &intro = {});
+	void applyAudioPage();
+	void undoAudioSetup();
+	QJsonObject audioState() const;
 	void pressBig();
 	void setOnAir(const QStringList &ids, bool on, std::function<void()> then);
 	static void onFrontendEvent(enum obs_frontend_event event, void *data);
@@ -68,7 +77,19 @@ private:
 	QLabel *setupNote;
 	QPushButton *alertsButton;
 	QLabel *alertsNote;
+	QPushButton *audioButton;
+	QLabel *audioSummary;
+	QLabel *audioMsg;
+	QPushButton *undoAudioButton;
+	QPushButton *profileButton;
 	QLabel *account;
+	// audio tracks
+	QLabel *audioIntro;
+	QGridLayout *audioGrid;
+	QWidget *audioRows;
+	QLabel *audioNote;
+	QPushButton *audioApply;
+	QList<QPair<QString, QComboBox *>> audioCombos;
 	QTimer *pollTimer;
 	QTimer *sampleTimer;
 

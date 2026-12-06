@@ -10,11 +10,22 @@ A **TangiStream** dock in OBS:
 2. **Set up OBS** in one click: it tests your upload, then sets the TangiStream server (SRT),
    the best encoder your machine has (NVENC, AMD, Quick Sync, Apple, else x264), CBR at a bitrate
    your connection can carry, 2 s keyframes and every audio track. It works on its own
-   **TangiStream** profile (a copy of yours), so your own profile stays as it was.
-3. **One light** says what matters in plain words: ready, live on Twitch and Kick, your upload is
+   **TangiStream** profile (a copy of yours), so your own profile stays as it was, byte for
+   byte (OBS rewrites a profile it switches away from; the plugin puts your file back).
+   **Back to my old setup** switches OBS to the profile you came from, and
+   **Use the TangiStream profile** comes back.
+3. **Audio tracks**: SRT carries 6 audio tracks and TangiStream mixes them per platform. One row
+   per audio source with a suggested role (Mic 2, Game 3, Music 4, Discord 5, Alerts/Other 6);
+   Apply ticks each source's track, names the tracks in the TangiStream profile and sends the
+   names and roles to TangiStream (`POST /api/v1/audio`). Track 1 (the full mix your own
+   profile streams and records) is never changed. Track checkboxes live in the scene collection,
+   which every profile shares, so every source's checkboxes are saved first and
+   **Undo audio setup** puts them back exactly. If sources already use tracks 2-6 (OBS ticks all
+   six on a new source) it asks first: use them anyway, only name the tracks, or skip.
+4. **One light** says what matters in plain words: ready, live on Twitch and Kick, your upload is
    dropping frames, OBS couldn't reach TangiStream, a platform is having trouble.
-4. **Where to go live** + **one button**: Go live (picks the places, then starts OBS), End stream.
-5. **Add alerts to this scene**: puts your TangiStream alerts in the scene you're editing as a
+5. **Where to go live** + **one button**: Go live (picks the places, then starts OBS), End stream.
+6. **Add alerts to this scene**: puts your TangiStream alerts in the scene you're editing as a
    Browser source (the page from `/api/v1/obs/profile` → `alerts`), fitted to the canvas and
    selected so you can drag it. Pressing it again refreshes the page address and size.
 
@@ -32,9 +43,13 @@ docker run --rm -v $PWD:/src -w /src ts-obs-build cmake --build build_x86_64
 ```
 
 `tools/obs-e2e.mjs` runs real OBS headless with the plugin against a throwaway TangiStream
-(never the live one) and screenshots the dock: signed out, signed in, set up, alerts, Go live.
-It checks the saved scene for the alerts Browser source (stubbing `alerts` in the profile when
-the test server is older than that).
+(never the live one) and screenshots the dock: signed out, signed in, set up, the audio step,
+alerts, Go live, Undo audio setup. OBS starts on a seeded profile "Mine" and scene collection; it
+checks Mine's files are byte-identical afterwards, track 1 untouched and the role tracks added on
+every source, the track names in the TangiStream profile, the names and roles the server got,
+every mask back after Undo, and the alerts Browser source (stubbing `alerts` in the profile when
+the test server is older than that). Dock clicks are fixed screen spots (`ALERTS_XY`,
+`APPLY_XY`, `UNDO_XY` override them): check the screenshots after a dock layout change.
 
 `TANGISTREAM_SERVER=http://localhost:8177` points the plugin at a test server.
 
