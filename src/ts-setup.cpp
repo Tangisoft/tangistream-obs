@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QStringList>
 
 #include <memory>
@@ -163,6 +164,79 @@ static void setService(const QString &server)
 	obs_service_release(svc);
 }
 
+// The Free plan: TangiStream sends OBS's own video to Twitch untouched, so OBS has to send what Twitch takes
+// (at most 1080p60). The streamer's output settings before that are kept in our profile's [TangiStream]
+// section (a key that wasn't set is kept as null), and a set up on a paid plan puts them back.
+static const char *FREE_SECTION = "TangiStream";
+static const char *FREE_BACKUP = "OutputBeforeFree";
+static const char *FREE_KEYS[][2] = {
+	{"Video", "OutputCX"}, {"Video", "OutputCY"}, {"Video", "FPSType"}, {"Video", "FPSCommon"},
+	{"Video", "FPSInt"},   {"Video", "FPSNum"},   {"Video", "FPSDen"},  {"AdvOut", "Rescale"},
+};
+
+/** The output settings Free changes, as one string (to tell whether a set up changed them) */
+static QString videoState(config_t *cfg)
+{
+	QStringList v;
+	for (auto &k : FREE_KEYS)
+		v << QString::fromUtf8(config_get_string(cfg, k[0], k[1]));
+	return v.join(' ');
+}
+
+/** Free: the output at the profile's height (never above the canvas), its fps */
+static void applyFreeVideo(config_t *cfg, const QJsonObject &video, QString *size)
+{
+	if (!config_has_user_value(cfg, FREE_SECTION, FREE_BACKUP)) {
+		QJsonObject backup;
+		for (auto &k : FREE_KEYS)
+			backup[QString("%1/%2").arg(k[0], k[1])] =
+				config_has_user_value(cfg, k[0], k[1])
+					? QJsonValue(QString::fromUtf8(config_get_string(cfg, k[0], k[1])))
+					: QJsonValue();
+		config_set_string(cfg, FREE_SECTION, FREE_BACKUP,
+				  QJsonDocument(backup).toJson(QJsonDocument::Compact).constData());
+	}
+	// the canvas stays: their scenes are laid out on it; OBS scales its output down
+	uint64_t baseW = config_get_uint(cfg, "Video", "BaseCX"), baseH = config_get_uint(cfg, "Video", "BaseCY");
+	uint64_t maxH = (uint64_t)video["outputHeight"].toInt(1080);
+	uint64_t w = baseW, h = baseH;
+	if (baseW && baseH > maxH) {
+		h = maxH & ~1ull;
+		// the canvas's shape, in even numbers (encoders want them)
+		w = (((baseW * h + baseH / 2) / baseH) + 1) & ~1ull;
+	}
+	int fps = video["fps"].toInt(60);
+	config_set_uint(cfg, "Video", "OutputCX", w);
+	config_set_uint(cfg, "Video", "OutputCY", h);
+	if (fps == 30 || fps == 60) {
+		config_set_uint(cfg, "Video", "FPSType", 0); // OBS's common values
+		config_set_string(cfg, "Video", "FPSCommon", QByteArray::number(fps).constData());
+	} else {
+		config_set_uint(cfg, "Video", "FPSType", 1);
+		config_set_uint(cfg, "Video", "FPSInt", (uint64_t)fps);
+	}
+	// the stream encoder's own rescale would undo the output size
+	config_set_bool(cfg, "AdvOut", "Rescale", false);
+	*size = QString("%1x%2 at %3 fps").arg(w).arg(h).arg(fps);
+}
+
+/** A paid plan after Free: the output as it was before */
+static void restorePaidVideo(config_t *cfg)
+{
+	if (!config_has_user_value(cfg, FREE_SECTION, FREE_BACKUP))
+		return;
+	QJsonObject backup =
+		QJsonDocument::fromJson(QByteArray(config_get_string(cfg, FREE_SECTION, FREE_BACKUP))).object();
+	for (auto &k : FREE_KEYS) {
+		QJsonValue v = backup[QString("%1/%2").arg(k[0], k[1])];
+		if (v.isString())
+			config_set_string(cfg, k[0], k[1], v.toString().toUtf8().constData());
+		else
+			config_remove_value(cfg, k[0], k[1]);
+	}
+	config_remove_value(cfg, FREE_SECTION, FREE_BACKUP);
+}
+
 bool tsIsSetUp(const QJsonObject &profile)
 {
 	QString want = profile["service"].toObject()["server"].toString();
@@ -228,14 +302,22 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 		config_set_int(cfg, "AdvOut", QString("Track%1Bitrate").arg(i).toUtf8().constData(), audioKbps);
 	// OBS's multitrack video (Enhanced Broadcasting) can't go to a custom SRT server
 	config_set_bool(cfg, "Stream1", "EnableMultitrackVideo", false);
+	// Free: OBS's output is what Twitch gets. A paid plan after Free: the output they had before
+	bool onFree = profile["plan"].toString() == "free";
+	QString oldVideo = videoState(cfg), freeSize;
+	if (onFree)
+		applyFreeVideo(cfg, profile["video"].toObject(), &freeSize);
+	else
+		restorePaidVideo(cfg);
+	bool videoChanged = videoState(cfg) != oldVideo;
 	config_save_safe(cfg, "tmp", nullptr);
 
 	int keyframe = profile["encoder"].toObject()["keyframeIntervalSeconds"].toInt(2);
 	writeEncoderSettings(encoder, bitrateKbps, keyframe);
 	setService(server);
 
-	if (oldMode != "Advanced" || oldEncoder != encoder) {
-		// OBS builds its outputs when a profile loads: load ours again
+	if (oldMode != "Advanced" || oldEncoder != encoder || videoChanged) {
+		// OBS builds its outputs (and its video) when a profile loads: load ours again
 		QString other = before != PROFILE ? before : QString();
 		if (other.isEmpty()) {
 			char **list = obs_frontend_get_profiles();
@@ -247,7 +329,9 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 		if (other.isEmpty()) {
 			r.ok = true;
 			r.encoderName = QString::fromUtf8(obs_encoder_get_display_name(encoder.toUtf8().constData()));
-			r.message = "Set up. Restart OBS once so the new encoder loads.";
+			bool newEncoder = oldMode != "Advanced" || oldEncoder != encoder;
+			r.message = QString("Set up. Restart OBS once so the new %1 loads.")
+					    .arg(newEncoder ? "encoder" : "output size");
 			return r;
 		}
 		// switching through it rewrites that one too
@@ -264,7 +348,10 @@ TsSetupResult tsApplySetup(const QJsonObject &profile, int bitrateKbps)
 			    .arg(bitrateKbps)
 			    .arg(tracks)
 			    .arg(tracks == 1 ? "" : "s");
-	obs_log(LOG_INFO, "set up for TangiStream: %s at %d kbps, %d audio tracks", encoder.toUtf8().constData(),
-		bitrateKbps, tracks);
+	if (onFree)
+		r.message += QString(" Free plan: OBS sends %1, the most Twitch takes (Twitch gets your video as is).")
+				     .arg(freeSize);
+	obs_log(LOG_INFO, "set up for TangiStream: %s at %d kbps, %d audio tracks%s%s", encoder.toUtf8().constData(),
+		bitrateKbps, tracks, onFree ? ", Free: " : "", freeSize.toUtf8().constData());
 	return r;
 }
