@@ -15,7 +15,8 @@
 // setup must leave TangiStream's profile at 1920x1080 60 fps, 6000 kbps CBR, 2 s
 // keyframes; the dock must show the server's "waiting" words (OBS turned away
 // for want of room) with See plans, and drop them once OBS is let in; then the
-// streamer gets a plan and a re-setup puts 1280x720 30 fps back.
+// streamer gets a plan and a re-setup puts 1280x720 30 fps back; last, on Free
+// again with a 3440x1440 canvas, the output fits inside 1920x1080 (1920x804).
 //
 //   node tools/obs-e2e.mjs <restreamer repo> <out dir> [--free]
 // Needs: the plugin built in build_x86_64/, images ts-obs-build + ts-obs-run.
@@ -240,6 +241,19 @@ async function freeRun() {
   check('paid again: the output before Free is back', paid.ini.Video.OutputCX === '1280' && paid.ini.Video.OutputCY === '720' && paid.ini.Video.FPSCommon === '30');
   check('paid again: nothing kept any more', !paid.ini.TangiStream?.OutputBeforeFree);
   check('paid again: the speed test\'s bitrate (above Free\'s 6000)', paid.enc.bitrate > 6000 && paid.enc.rate_control === 'CBR');
+
+  // an ultrawide canvas on Free: inside Twitch's 1920x1080, its shape kept (not 2580x1080)
+  const tsIni = path.join(obsDir, 'basic/profiles/TangiStream/basic.ini');
+  execFileSync('sudo', ['sed', '-i', 's/^BaseCX=.*/BaseCX=3440/; s/^BaseCY=.*/BaseCY=1440/', tsIni]);
+  await comp(false);
+  await runObs('free-ultrawide', 15000,
+    `xdotool mousemove ${SETUP_AGAIN_XY} click 1; sleep 14; xwd -root -silent | convert xwd:- /out/free-ultrawide.png;
+     xdotool mousemove ${APPLY_XY} click 1; sleep 4;`);
+  const wide = readProfile('TangiStream');
+  console.log('Free, ultrawide: TangiStream [Video]', wide.ini.Video, '| streamEncoder', wide.enc);
+  check('Free: ultrawide canvas untouched', wide.ini.Video.BaseCX === '3440' && wide.ini.Video.BaseCY === '1440');
+  check('Free: ultrawide output 1920x804 (inside 1920x1080)', wide.ini.Video.OutputCX === '1920' && wide.ini.Video.OutputCY === '804');
+  check('Free: ultrawide 60 fps, 6000 kbps', wide.ini.Video.FPSCommon === '60' && wide.enc.bitrate === 6000);
   for (const [f, seed] of Object.entries(MINE_FILES)) {
     const now = execFileSync('sudo', ['cat', path.join(mineDir, f)]).toString();
     check(`Mine/${f} byte-identical to the seed`, now === seed, now === seed ? '' : lineDiff(seed, now));

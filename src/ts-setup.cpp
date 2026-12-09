@@ -183,7 +183,7 @@ static QString videoState(config_t *cfg)
 	return v.join(' ');
 }
 
-/** Free: the output at the profile's height (never above the canvas), its fps */
+/** Free: the output inside the profile's size (never above the canvas), its fps */
 static void applyFreeVideo(config_t *cfg, const QJsonObject &video, QString *size)
 {
 	if (!config_has_user_value(cfg, FREE_SECTION, FREE_BACKUP)) {
@@ -197,13 +197,24 @@ static void applyFreeVideo(config_t *cfg, const QJsonObject &video, QString *siz
 				  QJsonDocument(backup).toJson(QJsonDocument::Compact).constData());
 	}
 	// the canvas stays: their scenes are laid out on it; OBS scales its output down
+	// inside the profile's box (1920x1080), the canvas's shape, never bigger than the canvas: an
+	// ultrawide 3440x1440 is 1920x804, not 2580x1080 (Twitch takes at most 1920 wide)
 	uint64_t baseW = config_get_uint(cfg, "Video", "BaseCX"), baseH = config_get_uint(cfg, "Video", "BaseCY");
-	uint64_t maxH = (uint64_t)video["outputHeight"].toInt(1080);
+	uint64_t maxW = (uint64_t)video["outputWidth"].toInt(1920) & ~1ull;
+	uint64_t maxH = (uint64_t)video["outputHeight"].toInt(1080) & ~1ull;
 	uint64_t w = baseW, h = baseH;
-	if (baseW && baseH > maxH) {
-		h = maxH & ~1ull;
-		// the canvas's shape, in even numbers (encoders want them)
-		w = (((baseW * h + baseH / 2) / baseH) + 1) & ~1ull;
+	// even numbers (encoders want them), rounded to the nearest
+	auto even = [](uint64_t num, uint64_t den) {
+		return (((num + den / 2) / den) + 1) & ~1ull;
+	};
+	if (baseW && baseH && (baseW > maxW || baseH > maxH)) {
+		if (baseW * maxH > maxW * baseH) {
+			w = maxW; // wider than the box: its width decides
+			h = even(baseH * maxW, baseW);
+		} else {
+			h = maxH;
+			w = even(baseW * maxH, baseH);
+		}
 	}
 	int fps = video["fps"].toInt(60);
 	config_set_uint(cfg, "Video", "OutputCX", w);

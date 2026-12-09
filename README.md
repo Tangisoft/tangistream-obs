@@ -15,8 +15,9 @@ A **TangiStream** dock in OBS:
    **Back to my old setup** switches OBS to the profile you came from, and
    **Use the TangiStream profile** comes back.
    On the **Free plan** (the profile says `plan: "free"`) TangiStream sends OBS's own video to
-   Twitch as is, so setup also sets OBS's output to what Twitch takes: 1080p (width from your
-   canvas, never above it) at 60 fps, 6000 kbps CBR, 2 s keyframes. The output you had before is
+   Twitch as is, so setup also sets OBS's output to what Twitch takes: inside 1920x1080 with your
+   canvas's shape (never above it; an ultrawide 3440x1440 is 1920x804) at 60 fps, 6000 kbps CBR,
+   2 s keyframes. The output you had before is
    kept in the TangiStream profile, and setting up again on a paid plan puts it back.
 3. **Audio tracks**: SRT carries 6 audio tracks and TangiStream mixes them per platform. One row
    per audio source with a suggested role (Mic 2, Game 3, Music 4, Discord 5, Alerts/Other 6);
@@ -58,7 +59,8 @@ on the Alerts track (stubbing `alerts` in the profile when
 the test server is older than that). `--free` runs the Free plan instead (`FREE_TIER=on`, a
 streamer with no plan; needs the restreamer repo's preview.mjs with `users`): a 1440p canvas set
 up at 1920x1080 60 fps, 6000 kbps CBR, 2 s keyframes; the light's waiting words and See plans
-(`/?settings=plan`), gone once OBS is let in; then a plan and a re-setup put the old output back.
+(`/?settings=plan`), gone once OBS is let in; then a plan and a re-setup put the old output back;
+then Free again on a 3440x1440 canvas: 1920x804 (inside 1920x1080).
 Dock clicks are fixed screen spots (`ALERTS_XY`, `APPLY_XY`, `UNDO_XY`, `PLANS_XY`,
 `SETUP_AGAIN_XY` override them): check the screenshots after a dock layout change.
 

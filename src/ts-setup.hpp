@@ -4,8 +4,9 @@
 // one, CBR at the bitrate the speed test allows, 2 s keyframes and every audio
 // track sent (the panel's mixer picks who hears which). On the Free plan
 // (`plan: "free"`) TangiStream sends OBS's video to Twitch as is, so it also sets
-// OBS's output to the profile's size (1080p60, never above the canvas); a set up
-// on a paid plan later puts the output they had before back.
+// OBS's output to fit the profile's size (1920x1080 at 60 fps, the canvas's shape,
+// never above the canvas); a set up on a paid plan later puts the output they had
+// before back.
 //
 // It works on a profile of its own, "TangiStream" (a copy of the streamer's
 // current one), so their own profile is never touched. OBS reads bitrate,
