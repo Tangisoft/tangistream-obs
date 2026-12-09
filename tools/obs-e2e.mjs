@@ -10,14 +10,24 @@
 // tracks, name them in the TangiStream profile, send them to the server, and
 // put every source back exactly on Undo. Exits 1 on any failed check.
 //
-//   node tools/obs-e2e.mjs <restreamer repo> <out dir>
+// --free: the Free plan instead (FREE_TIER=on, a streamer with no plan; needs a
+// preview.mjs with `users`). Mine has a 2560x1440 canvas sent at 1280x720 30 fps:
+// setup must leave TangiStream's profile at 1920x1080 60 fps, 6000 kbps CBR, 2 s
+// keyframes; the dock must show the server's "waiting" words (OBS turned away
+// for want of room) with See plans, and drop them once OBS is let in; then the
+// streamer gets a plan and a re-setup puts 1280x720 30 fps back.
+//
+//   node tools/obs-e2e.mjs <restreamer repo> <out dir> [--free]
 // Needs: the plugin built in build_x86_64/, images ts-obs-build + ts-obs-run.
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import { execFileSync, spawn } from 'node:child_process';
 
-const [repo, out] = process.argv.slice(2);
+const [repo, out] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const FREE = process.argv.includes('--free');
+// --free: the streamer the plugin signs in as (no plan once the admin takes their comp away)
+const FREEBIE = { id: 'f7eef7eef7ee', username: 'freebie' };
 const plugin = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 fs.mkdirSync(out, { recursive: true });
 const { startPreview } = await import(path.join(repo, 'tools/web/preview.mjs'));
@@ -25,8 +35,20 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // OBS's stream goes nowhere: the test is the plugin, not the ingest
 process.env.INGEST_HOST = 'ingest.invalid';
-const p = await startPreview();
+const p = await startPreview(FREE ? { env: { FREE_TIER: 'on' }, users: [FREEBIE] } : {});
 console.log('test server', p.url);
+const post = (u, body, headers = {}) => fetch(p.url + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }).then((r) => r.json());
+/** Free or not: the admin gives the streamer comp (everything) or takes it away (no plan = Free) */
+const comp = (on) => post(`/api/admin/users/${FREEBIE.id}/comp`, { comp: on }, { Cookie: p.cookie, Origin: p.url });
+if (FREE) await comp(false);
+/** The cookie that approves the plugin's sign-in: the admin, or with --free the streamer with no plan */
+async function approver() {
+  if (!FREE) return p.cookie;
+  const link = p.loginLink(FREEBIE.username);
+  const r = await fetch(`${p.url}${link.slice(link.indexOf('/auth/once'))}`, { redirect: 'manual' });
+  return (r.headers.getSetCookie?.() ?? []).map((c) => c.split(';')[0]).find((c) => c.startsWith('__Host-rs_session='));
+}
+const profiles = [];
 // The plugin talks to the test server through this pass-through. A server without
 // "alerts" in /api/v1/obs/profile (older than the alerts work) gets a stubbed one,
 // so the dock's "Add alerts to this scene" is tested either way (the log says which).
@@ -46,6 +68,7 @@ const proxy = http.createServer(async (req, res) => {
     if (req.url === '/api/v1/audio' && req.method === 'POST') audioPosts.push({ status: r.status, sent: JSON.parse(Buffer.concat(chunks)), got: JSON.parse(body) });
     if (req.url.startsWith('/api/v1/obs/profile') && r.status === 200) {
       const j = JSON.parse(body);
+      profiles.push({ plan: j.plan ?? 'paid', video: j.video, encoder: j.encoder });
       alertsFrom = j.alerts ? 'server' : 'stub';
       j.alerts ??= ALERTS_STUB;
       profileAlerts = j.alerts;
@@ -79,8 +102,10 @@ fs.writeFileSync(path.join(home, '.config/obs-studio/user.ini'),
 const obsDir = path.join(home, '.config/obs-studio');
 const mineDir = path.join(obsDir, 'basic/profiles/Mine');
 fs.mkdirSync(mineDir, { recursive: true });
+// (--free: a 1440p canvas, so Free's 1080p output is a real scale-down with the canvas's shape)
+const CANVAS = FREE ? [2560, 1440] : [1920, 1080];
 const MINE_FILES = {
-  'basic.ini': '[General]\nName=Mine\n\n[Output]\nMode=Simple\n\n[SimpleOutput]\nVBitrate=4321\nABitrate=192\nRecFormat2=mkv\n\n[AdvOut]\nTrack2Name=My commentary\nRecTracks=3\n\n[Video]\nBaseCX=1920\nBaseCY=1080\nOutputCX=1280\nOutputCY=720\nFPSCommon=30\n',
+  'basic.ini': `[General]\nName=Mine\n\n[Output]\nMode=Simple\n\n[SimpleOutput]\nVBitrate=4321\nABitrate=192\nRecFormat2=mkv\n\n[AdvOut]\nTrack2Name=My commentary\nRecTracks=3\n\n[Video]\nBaseCX=${CANVAS[0]}\nBaseCY=${CANVAS[1]}\nOutputCX=1280\nOutputCY=720\nFPSCommon=30\n`,
   'service.json': JSON.stringify({ type: 'rtmp_custom', settings: { server: 'rtmp://mine.example/live', key: 'my-own-key' } }),
 };
 for (const [f, c] of Object.entries(MINE_FILES)) fs.writeFileSync(path.join(mineDir, f), c);
@@ -108,6 +133,9 @@ fs.mkdirSync(cfgDir, { recursive: true });
 const ALERTS_XY = process.env.ALERTS_XY || '1109 372';
 const APPLY_XY = process.env.APPLY_XY || '1063 920';
 const UNDO_XY = process.env.UNDO_XY || '1109 450';
+// --free: the light's "See plans" (where its Set up OBS was) and "Set up again" (under Go live)
+const PLANS_XY = process.env.PLANS_XY || '1109 166';
+const SETUP_AGAIN_XY = process.env.SETUP_AGAIN_XY || '1109 250';
 
 let obs;
 async function runObs(name, waitMs, actions = '') {
@@ -146,18 +174,93 @@ function readAlerts() {
   return s && { reroute: s.settings.reroute_audio, monitoring: s.monitoring_type, mixers: s.mixers };
 }
 
+/** A profile's basic.ini values, and its streamEncoder.json */
+function readProfile(name) {
+  const ini = execFileSync('sudo', ['cat', path.join(obsDir, `basic/profiles/${name}/basic.ini`)]).toString();
+  const sections = {};
+  let cur = '';
+  for (const l of ini.split('\n')) {
+    const m = l.match(/^\[(.+)\]$/);
+    if (m) cur = m[1];
+    else if (l.includes('=')) (sections[cur] ??= {})[l.slice(0, l.indexOf('='))] = l.slice(l.indexOf('=') + 1);
+  }
+  const enc = JSON.parse(execFileSync('sudo', ['cat', path.join(obsDir, `basic/profiles/${name}/streamEncoder.json`)]).toString());
+  return { ini: sections, enc };
+}
+/** What the dock's light said, in order (the plugin logs every change: "light: …") */
+const lights = (name) => [...fs.readFileSync(path.join(out, `${name}-obs.log`), 'utf8').matchAll(/light: (.*)$/gm)].map((m) => m[1]);
+
+/** The Free plan: setup at Twitch's size, the waiting words on the light, then a plan and setup again */
+async function freeRun() {
+  // the light's "Set up OBS"; the audio page follows (Apply, then "Use them anyway")
+  await runObs('free-set-up', 15000,
+    `xdotool mousemove 1109 166 click 1; sleep 14; xwd -root -silent | convert xwd:- /out/free-set-up.png;
+     xdotool mousemove ${APPLY_XY} click 1; sleep 4; xdotool key Return; sleep 3; xwd -root -silent | convert xwd:- /out/free-audio-applied.png;`);
+  const free = readProfile('TangiStream');
+  const v = free.ini.Video, freeProfile = profiles.at(-1);
+  console.log('profile sent:', JSON.stringify(freeProfile));
+  console.log('Free: TangiStream [Video]', v, '| Rescale', free.ini.AdvOut?.Rescale, '| streamEncoder', free.enc, '| kept', free.ini.TangiStream);
+  check('the server sent a Free profile', freeProfile?.plan === 'free' && freeProfile.video?.outputHeight === 1080 && freeProfile.encoder?.bitrateKbps === 6000);
+  check('Free: canvas untouched', v.BaseCX === String(CANVAS[0]) && v.BaseCY === String(CANVAS[1]));
+  check('Free: output 1920x1080 (the canvas scaled down)', v.OutputCX === '1920' && v.OutputCY === '1080');
+  check('Free: 60 fps', (v.FPSType ?? '0') === '0' && v.FPSCommon === '60');
+  check('Free: no stream rescale', (free.ini.AdvOut?.Rescale ?? 'false') === 'false');
+  check('Free: 6000 kbps CBR, 2 s keyframes', free.enc.bitrate === 6000 && free.enc.rate_control === 'CBR' && free.enc.keyint_sec === 2);
+  check('Free: the output before is kept', /"Video\/OutputCX":"1280"/.test(free.ini.TangiStream?.OutputBeforeFree ?? ''));
+  check('Free: setup says so', lights('free-set-up').length > 0 && /Free: 1920x1080 at 60 fps/.test(fs.readFileSync(path.join(out, 'free-set-up-obs.log'), 'utf8')));
+
+  // OBS turned away for want of room (the engine's SRT refusal: status waitingMs), until it's let in
+  const turnedAway = setInterval(() => p.engine.setWaiting(FREEBIE.id, Date.now()), 1000);
+  const letIn = setTimeout(() => {
+    clearInterval(turnedAway);
+    p.engine.setWaiting(FREEBIE.id, null);
+    p.engine.setInput(FREEBIE.id, { connected: true, tracks: 6 });
+  }, 34000);
+  await runObs('free-waiting', 15000,
+    `xdotool mousemove ${PLANS_XY} click 1; sleep 3; sleep 18; xwd -root -silent | convert xwd:- /out/free-let-in.png;`);
+  clearInterval(turnedAway);
+  clearTimeout(letIn);
+  const said = lights('free-waiting');
+  const busyAt = said.indexOf('TangiStream is busy right now');
+  console.log('light:', said);
+  check('the light says the waiting words', busyAt >= 0 && !said.slice(0, busyAt + 1).some((l) => /couldn't reach|doesn't see it/.test(l)));
+  check('the light drops them once OBS is let in', busyAt >= 0 && said.length > busyAt + 1 && said.at(-1) !== 'TangiStream is busy right now');
+  const log = fs.readFileSync(path.join(out, 'free-waiting-obs.log'), 'utf8');
+  check('See plans opens the Plan tab', log.includes(`launch '${server}/?settings=plan'`));
+
+  // a plan now: setup again ("Set up again" under Go live), then Apply on the audio page
+  p.engine.setInput(FREEBIE.id, { connected: false, tracks: 0 });
+  await comp(true);
+  await runObs('paid-again', 15000,
+    `xdotool mousemove ${SETUP_AGAIN_XY} click 1; sleep 14; xwd -root -silent | convert xwd:- /out/paid-set-up.png;
+     xdotool mousemove ${APPLY_XY} click 1; sleep 4; xwd -root -silent | convert xwd:- /out/paid-audio.png;`);
+  const paid = readProfile('TangiStream');
+  console.log('paid: TangiStream [Video]', paid.ini.Video, '| streamEncoder', paid.enc, '| kept', paid.ini.TangiStream);
+  check('the server sent a paid profile', profiles.at(-1)?.plan === 'paid');
+  check('paid again: the output before Free is back', paid.ini.Video.OutputCX === '1280' && paid.ini.Video.OutputCY === '720' && paid.ini.Video.FPSCommon === '30');
+  check('paid again: nothing kept any more', !paid.ini.TangiStream?.OutputBeforeFree);
+  check('paid again: the speed test\'s bitrate (above Free\'s 6000)', paid.enc.bitrate > 6000 && paid.enc.rate_control === 'CBR');
+  for (const [f, seed] of Object.entries(MINE_FILES)) {
+    const now = execFileSync('sudo', ['cat', path.join(mineDir, f)]).toString();
+    check(`Mine/${f} byte-identical to the seed`, now === seed, now === seed ? '' : lineDiff(seed, now));
+  }
+}
+
 try {
   await runObs('signed-out', 12000);
   // a real token through device sign-in, as the dock would get it
-  const post = (u, body, headers = {}) => fetch(p.url + u, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }).then((r) => r.json());
   const code = await post('/api/v1/device/code', { name: 'OBS e2e' });
-  await post('/api/device/approve', { code: code.user_code }, { Cookie: p.cookie, Origin: p.url });
+  await post('/api/device/approve', { code: code.user_code }, { Cookie: await approver(), Origin: p.url });
   const tok = await post('/api/v1/device/token', { device_code: code.device_code });
   if (!tok.access_token) throw new Error('no token: ' + JSON.stringify(tok));
   // OBS (root in the container) owns the folder now; keep what the plugin saved (dockShown)
   const f = path.join(cfgDir, 'config.json');
   const saved = JSON.parse(execFileSync('sudo', ['cat', f]).toString() || '{}');
-  execFileSync('sudo', ['tee', f], { input: JSON.stringify({ ...saved, server, token: tok.access_token, username: 'john' }), stdio: ['pipe', 'ignore', 'inherit'] });
+  execFileSync('sudo', ['tee', f], { input: JSON.stringify({ ...saved, server, token: tok.access_token, username: FREE ? FREEBIE.username : 'john' }), stdio: ['pipe', 'ignore', 'inherit'] });
+  if (FREE) {
+    await freeRun();
+    console.log('shots in', out);
+  } else {
   await runObs('signed-in', 15000,
     // press "Set up OBS" (where the light's button sits), let the speed test and the profile switch run;
     // the audio page follows: Apply, then "Use them anyway" (the default button) in the warning
@@ -220,6 +323,7 @@ try {
   // the alerts joining track 6 tells the panel too
   check('server got the Alerts track', audioPosts.length === 2 && sentAudio?.sent.tracks?.[5] === 'Alerts');
   console.log('shots in', out);
+  }
 } finally {
   try { execFileSync('docker', ['rm', '-f', 'ts-obs-e2e'], { stdio: 'ignore' }); } catch {}
   proxy.close();
