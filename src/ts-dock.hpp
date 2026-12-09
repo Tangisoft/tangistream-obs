@@ -38,6 +38,7 @@ private:
 	void refresh();
 	void loadProfile();
 	void runSetup();
+	void testUpload();
 	void finishSetup(double mbps);
 	void addAlerts();
 	void placeAlerts(const QJsonObject &alerts);
@@ -111,4 +112,7 @@ private:
 	QString obsError;
 	/** TangiStream saw this OBS stream at least once */
 	bool reached = false;
+	/** Free: TangiStream turned this OBS away for want of room (outputs.waiting), and its words */
+	bool turnedAway = false;
+	QString waitMessage;
 };

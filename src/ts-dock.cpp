@@ -252,6 +252,7 @@ void TangiStreamDock::onFrontendEvent(enum obs_frontend_event event, void *data)
 	switch (event) {
 	case OBS_FRONTEND_EVENT_STREAMING_STARTING:
 		self->reached = false;
+		self->turnedAway = false;
 		self->obsError.clear();
 		break;
 	case OBS_FRONTEND_EVENT_STREAMING_STARTED:
@@ -468,6 +469,17 @@ void TangiStreamDock::render()
 	bool obsSeen = outputs["live"].toObject()["main"].toBool();
 	if (streaming && obsSeen)
 		reached = true;
+	// OBS turned away for want of room (Free): remembered until OBS is in or tries again, so a
+	// refusal the server has stopped showing (after 30 s) still isn't "check your internet"
+	bool waitingNow = outputs["waiting"].isObject() && !obsSeen;
+	if (waitingNow) {
+		turnedAway = true;
+		waitMessage = outputs["waiting"].toObject()["message"].toString();
+		if (waitMessage.isEmpty())
+			waitMessage = "TangiStream is busy right now: Free streams start when there's room.";
+	}
+	if (obsSeen)
+		turnedAway = false;
 	QStringList on, live;
 	const Job *broken = nullptr;
 	for (const Job &j : jobs) {
@@ -490,6 +502,16 @@ void TangiStreamDock::render()
 		color = "#ef5a5a";
 		t = "TangiStream's video server is restarting";
 		d = "It comes back on its own in a few seconds.";
+	} else if (waitingNow || (turnedAway && !obsSeen && (streaming || !obsError.isEmpty()))) {
+		// Free, and TangiStream is keeping its last room for a paying streamer: OBS was turned away.
+		// Not their internet: the server's words, and the way to a plan that never waits
+		color = "#f2b544";
+		int cut = waitMessage.indexOf(": ");
+		t = cut > 0 ? waitMessage.left(cut) : waitMessage;
+		d = cut > 0 ? waitMessage.mid(cut + 2) : QString();
+		if (!streaming)
+			d += " Press Start Streaming in OBS to try again.";
+		action = "See plans";
 	} else if (!setUp && !onOurs && oursExists) {
 		// they switched back to their own profile: say so, and how to come back
 		color = "#f2b544";
@@ -546,6 +568,9 @@ void TangiStreamDock::render()
 		action = "Open TangiStream";
 	}
 	light->setStyleSheet(QString("background: %1; border-radius: 7px;").arg(color));
+	// in OBS's log too: what the streamer was told, when they send it to support
+	if (t != title->text())
+		obs_log(LOG_INFO, "light: %s", t.toUtf8().constData());
 	title->setText(t);
 	detail->setText(d);
 	detail->setVisible(!d.isEmpty());
@@ -556,6 +581,9 @@ void TangiStreamDock::render()
 		connect(actionButton, &QPushButton::clicked, this, &TangiStreamDock::runSetup);
 	else if (action == "Use the TangiStream profile")
 		connect(actionButton, &QPushButton::clicked, this, &TangiStreamDock::switchProfile);
+	else if (action == "See plans")
+		connect(actionButton, &QPushButton::clicked, this,
+			[this]() { QDesktopServices::openUrl(QUrl(cfg.server + "/?settings=plan")); });
 	else if (!action.isEmpty())
 		connect(actionButton, &QPushButton::clicked, this,
 			[this]() { QDesktopServices::openUrl(QUrl(cfg.server + "/")); });
@@ -665,11 +693,27 @@ void TangiStreamDock::runSetup()
 		setupNote->setText("Stop streaming and recording first, then set up.");
 		return;
 	}
-	if (profile.isEmpty()) {
-		setupNote->setText("Still loading your settings from TangiStream… try again in a moment.");
-		loadProfile();
-		return;
-	}
+	setupButton->setEnabled(false);
+	setupNote->setText("Getting your settings from TangiStream…");
+	// fresh: the plan can have changed since OBS started (Free sets OBS's output size, a paid plan doesn't)
+	api.get("/api/v1/obs/profile", [this](int status, const QJsonObject &b, const QString &err) {
+		setupButton->setEnabled(true);
+		if (status == 401) {
+			signOut();
+			return;
+		}
+		if (status == 200)
+			profile = b;
+		if (profile.isEmpty()) {
+			setupNote->setText("Couldn't get your settings from TangiStream: " + err);
+			return;
+		}
+		testUpload();
+	});
+}
+
+void TangiStreamDock::testUpload()
+{
 	setupNote->setText("Testing your upload (about 6 seconds)…");
 	// random bytes so nothing on the way can compress them
 	auto data = std::make_shared<QByteArray>(24 << 20, Qt::Uninitialized);
